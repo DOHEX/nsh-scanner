@@ -1,0 +1,12 @@
+The images and their expected texts in this directory are the ZXing
+project's black-box test images, copied unchanged from
+https://github.com/zxing/zxing at commit
+1ef99b74a35fd8bd9ab509359fd1083f221e1a63:
+
+  core/src/test/resources/blackbox/qrcode-4   -> qrcode-4
+  core/src/test/resources/blackbox/qrcode-5   -> qrcode-5
+  core/src/test/resources/blackbox/ean13-3    -> ean13-3
+  core/src/test/resources/blackbox/code128-1  -> code128-1
+
+Copyright ZXing authors. Licensed under the Apache License, Version 2.0:
+http://www.apache.org/licenses/LICENSE-2.0

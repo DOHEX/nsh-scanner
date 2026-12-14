@@ -1,0 +1,292 @@
+//! The scanner's view headless, in an engine with a Rust root: what its
+//! element sends the camera's native view, the camera's codes and errors
+//! coming back as the view's events, and what the view is where there is
+//! no camera.
+
+use std::{
+    sync::mpsc::{Receiver, Sender, channel},
+    time::Duration,
+};
+
+use nsh_core::{
+    ApproxTextEngine, EventKind, EventPayload, MountBatch, MountItem,
+    element::{Root, declarations},
+    platform::{Lifecycle, Os, is_reserved_component},
+    prelude::*,
+};
+use nsh_engine::{Engine, EngineConfig, Environment, MountSink};
+use nsh_scanner::{BarcodeFormat, Region, ScannerViewEvent, VIEW_COMPONENT, scanner_view};
+use serde_json::{Value, json};
+
+struct ChannelSink(Sender<MountBatch>);
+
+impl MountSink for ChannelSink {
+    fn submit(&self, batch: MountBatch) {
+        let _ = self.0.send(batch);
+    }
+}
+
+fn environment(os: Os, lifecycle: Lifecycle) -> Environment {
+    Environment {
+        os,
+        lifecycle,
+        ..Environment::default()
+    }
+}
+
+/// Runs `root` on a phone of `os`, in the foreground.
+fn start(root: Root, os: Os) -> (Engine, Receiver<MountBatch>) {
+    let (tx, rx) = channel();
+    let config = EngineConfig {
+        environment: environment(os, Lifecycle::Active),
+        ..EngineConfig::new(root)
+    };
+    let engine = Engine::start(config, || ApproxTextEngine, ChannelSink(tx)).unwrap();
+    (engine, rx)
+}
+
+/// The batches until `done` holds for one (or nothing came for 500ms).
+fn until(rx: &Receiver<MountBatch>, mut done: impl FnMut(&MountBatch) -> bool) -> Vec<MountBatch> {
+    let mut batches = Vec::new();
+    while let Ok(batch) = rx.recv_timeout(Duration::from_millis(500)) {
+        let stop = done(&batch);
+        batches.push(batch);
+        if stop {
+            break;
+        }
+    }
+    batches
+}
+
+/// Whether `batch` shows the text `wanted`.
+fn shows(batch: &MountBatch, wanted: &str) -> bool {
+    batch
+        .items
+        .iter()
+        .any(|item| matches!(item, MountItem::Text { text, .. } if text.text == wanted))
+}
+
+/// The ids of the scanner's native views mounted in `batches`.
+fn cameras(batches: &[MountBatch]) -> Vec<u32> {
+    batches
+        .iter()
+        .flat_map(|batch| &batch.items)
+        .filter_map(|item| match item {
+            MountItem::Component { id, name } if &**name == VIEW_COMPONENT => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The value the prop `key` of element `id` last took in `batches`.
+fn prop(batches: &[MountBatch], id: u32, key: &str) -> Option<Value> {
+    batches
+        .iter()
+        .flat_map(|batch| &batch.items)
+        .filter_map(|item| match item {
+            MountItem::ComponentProps { id: c, props } if *c == id => Some(props),
+            _ => None,
+        })
+        .flatten()
+        .rfind(|(name, _)| &**name == key)
+        .and_then(|(_, value)| value.clone())
+}
+
+/// Whether a batch of `batches` changed prop `key` of element `id`.
+fn sent(batch: &MountBatch, id: u32, key: &str) -> bool {
+    prop(std::slice::from_ref(batch), id, key).is_some()
+}
+
+/// The camera's native view emitting `name` with `data`.
+fn native_event(engine: &Engine, id: u32, name: &str, data: Value) {
+    engine.control().dispatch_event(
+        id,
+        EventKind::NativeEvent,
+        EventPayload::Native {
+            name: name.into(),
+            data,
+        },
+    );
+}
+
+/// A scan screen: it scans QR and EAN-13 codes in a frame across the
+/// middle, shows what it heard, and stops the camera at the first code.
+#[component]
+fn ScanScreen() -> impl IntoElement {
+    let active = signal(true);
+    let heard = signal(String::from("Waiting"));
+    view()
+        .child(
+            scanner_view()
+                .active(move || active.get())
+                .formats(vec![BarcodeFormat::QrCode, BarcodeFormat::Ean13])
+                .scan_area(Region::new(0.1, 0.3, 0.8, 0.4))
+                .on_scan(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Scan { codes } = event {
+                        let code = &codes[0];
+                        heard.set(format!(
+                            "{} {} at {},{}",
+                            code.format.name(),
+                            code.raw_value,
+                            code.bounding_box.x,
+                            code.bounding_box.y
+                        ));
+                        active.set(false);
+                    }
+                })
+                .on_error(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Error { code, .. } = event {
+                        heard.set(format!("Error {code}"));
+                    }
+                }),
+        )
+        .child(text(move || heard.get()))
+}
+
+/// On Android the view is the camera: its formats and scan area reach the
+/// camera, a code the camera reads comes back as `onScan`, placed in the
+/// view, and the app stopping at it stops the camera.
+#[test]
+fn on_android_the_view_is_the_camera_and_reports_the_codes_it_reads() {
+    let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
+    let mounted = until(&rx, |batch| shows(batch, "Waiting"));
+    let ids = cameras(&mounted);
+    assert_eq!(ids.len(), 1);
+    let camera = ids[0];
+    assert_eq!(prop(&mounted, camera, "running"), Some(json!(true)));
+    assert_eq!(
+        prop(&mounted, camera, "formats"),
+        Some(json!(["qr_code", "ean_13"]))
+    );
+    let area = prop(&mounted, camera, "scanArea").unwrap();
+    for (key, wanted) in [("x", 0.1), ("y", 0.3), ("width", 0.8), ("height", 0.4)] {
+        assert!(
+            (area[key].as_f64().unwrap() - wanted).abs() < 1e-6,
+            "{area}"
+        );
+    }
+
+    native_event(
+        &engine,
+        camera,
+        "scan",
+        json!({ "codes": [{
+            "rawValue": "https://nsh.dev",
+            "format": "qr_code",
+            "boundingBox": { "x": 40.0, "y": 220.0, "width": 120.0, "height": 120.0 },
+            "points": [
+                { "x": 40.0, "y": 220.0 }, { "x": 160.0, "y": 220.0 },
+                { "x": 160.0, "y": 340.0 }, { "x": 40.0, "y": 340.0 },
+            ],
+        }] }),
+    );
+    let heard = until(&rx, |batch| sent(batch, camera, "running"));
+    assert!(
+        heard
+            .iter()
+            .any(|batch| shows(batch, "qr_code https://nsh.dev at 40,220")),
+        "onScan heard the code"
+    );
+    assert_eq!(prop(&heard, camera, "running"), Some(json!(false)));
+}
+
+/// The camera stops while the app is in the background, not while the
+/// system only shows something over it, and runs again when it is back.
+#[test]
+fn the_camera_stops_in_the_background_and_runs_again_after() {
+    let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
+    let mounted = until(&rx, |batch| shows(batch, "Waiting"));
+    let camera = cameras(&mounted)[0];
+    for (lifecycle, running) in [
+        (Lifecycle::Background, false),
+        (Lifecycle::Inactive, true),
+        (Lifecycle::Background, false),
+        (Lifecycle::Active, true),
+    ] {
+        engine
+            .control()
+            .set_environment(environment(Os::Android, lifecycle));
+        let changed = until(&rx, |batch| sent(batch, camera, "running"));
+        assert_eq!(
+            prop(&changed, camera, "running"),
+            Some(json!(running)),
+            "{lifecycle:?}"
+        );
+    }
+}
+
+/// The camera's errors reach `onError` with their code.
+#[test]
+fn the_cameras_errors_reach_on_error() {
+    let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
+    let mounted = until(&rx, |batch| shows(batch, "Waiting"));
+    let camera = cameras(&mounted)[0];
+    native_event(
+        &engine,
+        camera,
+        "error",
+        json!({ "code": "EBUSY", "message": "another app took the camera" }),
+    );
+    let heard = until(&rx, |batch| shows(batch, "Error EBUSY"));
+    assert!(heard.iter().any(|batch| shows(batch, "Error EBUSY")));
+}
+
+/// Where there is no camera to scan with, the view makes no camera and
+/// reports it unavailable.
+#[test]
+fn without_a_camera_the_view_reports_it_unavailable() {
+    for os in [Os::Ios, Os::MacOs, Os::Windows, Os::Linux, Os::Web] {
+        let (_engine, rx) = start(Root::of::<ScanScreen>(), os);
+        let batches = until(&rx, |batch| {
+            shows(batch, "Error ERR_FEATURE_UNAVAILABLE_ON_PLATFORM")
+        });
+        assert!(
+            batches
+                .iter()
+                .any(|batch| shows(batch, "Error ERR_FEATURE_UNAVAILABLE_ON_PLATFORM")),
+            "{os:?}"
+        );
+        assert!(cameras(&batches).is_empty(), "{os:?}");
+    }
+}
+
+/// TSX imports the view and the module from `nsh-scanner`, typed, and the
+/// camera's native view is the crate's own: names under `nsh/` are NSH's.
+#[test]
+fn tsx_gets_the_scanner_with_its_props_and_types() {
+    let registry = nsh_scanner::__nsh_native_module();
+    let declared = declarations(&registry, &[]);
+    for wanted in [
+        "export declare const ScannerView: ((props: ScannerViewProps) => JSX.Element);",
+        "  active?: boolean;",
+        "  formats?: (BarcodeFormat)[];",
+        "  scanArea?: Region;",
+        "  accessibilityLabel?: string | null;",
+        "  onScan?: (event: { codes: (DetectedBarcode)[] }) => void;",
+        "  onError?: (event: { code: string; message: string }) => void;",
+        "export type BarcodeFormat = \"aztec\" | \"code_128\" | \"code_39\" | \"code_93\" | \"codabar\" | \"data_matrix\" | \"ean_13\" | \"ean_8\" | \"itf\" | \"pdf417\" | \"qr_code\" | \"upc_a\" | \"upc_e\";",
+        "export interface DetectedBarcode {",
+        "  rawValue: string;",
+        "  boundingBox: Rect;",
+        "  points: (Point)[];",
+        "export type CameraAccess = \"granted\" | \"notDetermined\" | \"denied\" | \"unavailable\";",
+        "export declare const Scanner: ScannerModule;",
+        "  available(): Promise<boolean>;",
+        "  access(): CameraAccess;",
+        "  requestAccess(): Promise<CameraAccess>;",
+    ] {
+        assert!(declared.contains(wanted), "no {wanted} in\n{declared}");
+    }
+    // The names TS has are those the camera's native view reads.
+    for format in [
+        BarcodeFormat::QrCode,
+        BarcodeFormat::Code128,
+        BarcodeFormat::UpcE,
+    ] {
+        assert!(
+            declared.contains(&format!("\"{}\"", format.name())),
+            "{format:?}"
+        );
+    }
+    assert!(!is_reserved_component(VIEW_COMPONENT));
+}

@@ -1,0 +1,80 @@
+//! Barcode and QR code scanning for Native Shell (NSH) apps, as an nshm.
+//!
+//! [`ScannerView`] shows the camera's live view in the layout and reports
+//! each code that comes into view; [`Scanner`] says whether there is a
+//! camera and whether the user lets the app use it. TSX imports both from
+//! `nsh-scanner`:
+//!
+//! ```tsx
+//! import { ScannerView } from "nsh-scanner";
+//!
+//! <ScannerView
+//!   class="flex-1"
+//!   formats={["qr_code", "ean_13"]}
+//!   scanArea={{ x: 0.1, y: 0.3, width: 0.8, height: 0.4 }}
+//!   onScan={({ codes }) => open(codes[0].rawValue)}
+//! />
+//! ```
+//!
+//! Under them is the decoding core, the same on every platform: a
+//! [`Decoder`] reads the codes in a grayscale image ([`LumaImage`]), such
+//! as the luminance plane of a camera frame, turned upright by the image's
+//! [`Rotation`] and read only within a [`Region`]. What it finds
+//! ([`DetectedBarcode`]) is placed in the upright image's pixels.
+//!
+//! ```
+//! use nsh_scanner::{BarcodeFormat, Decoder, DecoderOptions, LumaImage, Region, Rotation};
+//!
+//! // A camera's 1280 × 720 luminance plane, upright once turned a quarter.
+//! let frame = vec![128u8; 1280 * 720];
+//! let image = LumaImage::new(&frame, 1280, 720)
+//!     .unwrap()
+//!     .rotated(Rotation::Clockwise90);
+//! let mut options = DecoderOptions::default();
+//! options.formats = vec![BarcodeFormat::QrCode, BarcodeFormat::Ean13];
+//! options.region = Region::new(0.1, 0.3, 0.8, 0.4);
+//! let mut decoder = Decoder::new(options);
+//! assert!(decoder.decode(&image).is_empty());
+//! ```
+
+mod decode;
+mod format;
+mod geometry;
+mod image;
+mod module;
+// The camera's frames to codes: on the platforms whose ScannerView runs a
+// camera, and in the tests.
+#[cfg(any(target_os = "android", test))]
+mod pipeline;
+mod view;
+mod wire;
+
+#[cfg(target_os = "android")]
+mod android;
+
+use nsh_core::prelude::*;
+
+pub use crate::{
+    decode::{Decoder, DecoderOptions, DetectedBarcode, Effort},
+    format::BarcodeFormat,
+    geometry::{Point, Rect, Region},
+    image::{ImageError, LumaImage, Rotation},
+    module::{CameraAccess, Scanner},
+    view::{
+        ScannerView, ScannerViewElement, ScannerViewEvent, ScannerViewProps, VIEW_COMPONENT,
+        scanner_view,
+    },
+};
+
+#[native_module("nsh-scanner")]
+fn native(registry: &mut Registry) {
+    registry.register::<ScannerView>();
+    registry.module::<Scanner>();
+}
+
+/// The camera's view on Android, for the views of the hosts nsh builds
+/// for the app.
+#[native_components(android)]
+fn components(components: &nsh::Components) {
+    android::register(components);
+}

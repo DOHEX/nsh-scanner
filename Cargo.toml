@@ -1,0 +1,47 @@
+[package]
+name = "nsh-scanner"
+description = "Live barcode and QR code scanning for Native Shell (NSH) apps, as an nshm: the camera's preview in the layout, codes decoded in Rust."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+keywords = ["nshm", "nsh", "barcode", "qrcode", "scanner"]
+categories = ["gui", "multimedia::images"]
+exclude = ["tests/fixtures", "examples/scan-demo"]
+
+[dependencies]
+nsh-core = "0.9"
+log = "0.4"
+serde_json = "1"
+# ZXing in Rust, decoders only: no image crate, no encoders, no result
+# parsing (its regexes and time zones), no rayon threads.
+rxing = { version = "0.9.4", default-features = false, features = [
+    "decoders",
+    "encoding_rs",
+    "aztec",
+    "datamatrix",
+    "oned",
+    "pdf417",
+    "qrcode",
+] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# The host nsh builds for the app turns on the features it needs.
+nsh-platform-android = { version = "0.9", default-features = false }
+# The app's Context, which NSH sets for crates (`Scanner.available`).
+ndk-context = "0.1.1"
+
+[dev-dependencies]
+# Reads the PNG fixtures in tests and the benchmark.
+image = { version = "0.25", default-features = false, features = ["png"] }
+# The TypeScript declarations the CLI generates, checked in the tests.
+nsh-core = { version = "0.9", features = ["declarations"] }
+# Runs the component headless: what its element sends its native view.
+nsh-engine = { version = "0.9", default-features = false }
+
+# The camera on Android: its permission, and the Java classes of the
+# preview (android/java, built by android/build.sh) that the packages nsh
+# builds for an app carry.
+[package.metadata.nsh.android]
+permissions = ["CAMERA"]
+libraries = ["android/nsh-scanner.jar"]
