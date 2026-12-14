@@ -1,0 +1,15 @@
+{
+  "name": "Scan Demo",
+  "id": "com.example.scandemo",
+  "version": "1.0.0",
+  "build": 1,
+  "theme": "theme.json",
+  "android": {
+    "targetSdk": 37
+  },
+  "dependencies": {
+    "nsh-scanner": {
+      "path": "../.."
+    }
+  }
+}
