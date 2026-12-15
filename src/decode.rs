@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use nsh_core::prelude::*;
 use rxing::{
     BinaryBitmap, DecodeHints, Luma8Source, MultiUseMultiFormatReader, RXingResult,
-    common::HybridBinarizer,
+    RXingResultMetadataType, RXingResultMetadataValue, common::HybridBinarizer,
 };
 
 use crate::{
@@ -64,8 +64,9 @@ pub struct DetectedBarcode {
     /// The smallest rectangle holding `points`; for a linear code, a
     /// line's width only.
     pub bounding_box: Rect,
-    /// Where the reader found the code: the corners of a 2D code, the two
-    /// ends of the line it read across a linear code.
+    /// Where the reader found the code: the four corners of a 2D code,
+    /// clockwise from the one nearest the top-left, whichever way the code
+    /// is turned; the two ends of the line it read across a linear code.
     pub points: Vec<Point>,
 }
 
@@ -144,16 +145,19 @@ impl Decoder {
         // First, in the pixels as they are: a linear code is read along
         // rows, each with its own threshold, which a blanked patch would
         // move.
-        if let Some(reader) = &mut self.linear {
-            codes.extend(read(reader, pixels, window).and_then(|result| detected(&result, window)));
+        if let Some(reader) = &mut self.linear
+            && let Some(result) = read(reader, pixels, window)
+        {
+            codes.extend(detected(&result, &points_of(&result, window), window));
         }
         if let Some(reader) = &mut self.matrix {
             for _ in 0..MOST_MATRIX_CODES {
                 let Some(result) = read(reader, pixels, window) else {
                     break;
                 };
-                codes.extend(detected(&result, window));
-                if !blank(pixels, window, result.getPoints()) {
+                let points = points_of(&result, window);
+                codes.extend(detected(&result, &points, window));
+                if !blank(pixels, window, &points) {
                     break;
                 }
             }
@@ -199,11 +203,10 @@ fn read(
 }
 
 /// Paints the code at `points` (the window's pixels) with its own mean
-/// gray, with a margin for the modules beyond the points the reader gives
-/// (a QR code's finder centers), so the next read finds another code and
-/// the thresholds around it stay as they were. False when there are no
-/// points to blank.
-fn blank(pixels: &mut [u8], window: Window, points: &[rxing::Point]) -> bool {
+/// gray, with a margin for modules the points fall short of, so the next
+/// read finds another code and the thresholds around it stay as they
+/// were. False when there are no points to blank.
+fn blank(pixels: &mut [u8], window: Window, points: &[Point]) -> bool {
     let Some(first) = points.first() else {
         return false;
     };
@@ -240,12 +243,70 @@ fn blank(pixels: &mut [u8], window: Window, points: &[rxing::Point]) -> bool {
     true
 }
 
-/// What rxing read in `window`, placed in the whole upright image; `None`
-/// for a format this crate does not offer.
-fn detected(result: &RXingResult, window: Window) -> Option<DetectedBarcode> {
-    let format = BarcodeFormat::from_rxing(result.getBarcodeFormat())?;
-    let points: Vec<Point> = result
+/// Where rxing found `result` in `window`'s pixels: a 2D code's four
+/// corners, clockwise from the one nearest the top-left (a PDF417 code's
+/// first four; the others are inside it), a linear code's two ends.
+fn points_of(result: &RXingResult, window: Window) -> Vec<Point> {
+    let format = result.getBarcodeFormat();
+    // rxing's PDF417 detector turns the pixels counterclockwise until it
+    // finds the code, and gives the points in the turned pixels.
+    let turn = match result
+        .getRXingResultMetadata()
+        .get(&RXingResultMetadataType::ORIENTATION)
+    {
+        Some(RXingResultMetadataValue::Orientation(turn))
+            if *format == rxing::BarcodeFormat::PDF_417 =>
+        {
+            turn.rem_euclid(360)
+        }
+        _ => 0,
+    };
+    let (last_x, last_y) = (window.width as f32 - 1.0, window.height as f32 - 1.0);
+    let mut points: Vec<Point> = result
         .getPoints()
+        .iter()
+        .map(|point| {
+            let (x, y) = (point.x, point.y);
+            match turn {
+                90 => Point::new(last_x - y, x),
+                180 => Point::new(last_x - x, last_y - y),
+                270 => Point::new(y, last_y - x),
+                _ => Point::new(x, y),
+            }
+        })
+        .collect();
+    let linear = BarcodeFormat::from_rxing(format).is_none_or(BarcodeFormat::is_linear);
+    if !linear && points.len() >= 4 {
+        points.truncate(4);
+        clockwise(&mut points);
+    }
+    points
+}
+
+/// Orders the corners of a 2D code clockwise around their middle, from
+/// the one nearest the top-left: rxing gives them in an order of each
+/// format's own.
+fn clockwise(corners: &mut [Point]) {
+    let n = corners.len() as f32;
+    let (x, y) = corners
+        .iter()
+        .fold((0.0, 0.0), |(x, y), p| (x + p.x / n, y + p.y / n));
+    // With y down, the angle grows clockwise.
+    let angle = |p: &Point| (p.y - y).atan2(p.x - x);
+    corners.sort_by(|a, b| angle(a).total_cmp(&angle(b)));
+    let first = corners
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (a.x + a.y).total_cmp(&(b.x + b.y)))
+        .map_or(0, |(i, _)| i);
+    corners.rotate_left(first);
+}
+
+/// What rxing read in `window`, found at `points` of its pixels, placed in
+/// the whole upright image; `None` for a format this crate does not offer.
+fn detected(result: &RXingResult, points: &[Point], window: Window) -> Option<DetectedBarcode> {
+    let format = BarcodeFormat::from_rxing(result.getBarcodeFormat())?;
+    let points: Vec<Point> = points
         .iter()
         .map(|point| window.to_image(point.x, point.y))
         .collect();

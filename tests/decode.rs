@@ -298,6 +298,96 @@ fn a_frame_with_two_qr_codes_reads_both() {
     );
 }
 
+/// Codes made in `tests/fixtures/generated` by `qrencode -s 6 -m 4` and
+/// `zint --scale=6` (`--scale=3` for PDF417), and their texts.
+const GENERATED: [(BarcodeFormat, &str, &str); 4] = [
+    (
+        BarcodeFormat::QrCode,
+        "qr_code",
+        "https://github.com/DOHEX/nsh-scanner/blob/main/README.md#scannerview-points-order",
+    ),
+    (
+        BarcodeFormat::DataMatrix,
+        "data_matrix",
+        "nsh-scanner data matrix",
+    ),
+    (BarcodeFormat::Aztec, "aztec", "nsh-scanner aztec"),
+    (BarcodeFormat::Pdf417, "pdf417", "nsh-scanner pdf417"),
+];
+
+/// `code` on white, nearer the top-left than the bottom-right, so a point
+/// turned the wrong way lands elsewhere.
+fn off_center(code: &GrayImage) -> GrayImage {
+    let mut image = GrayImage::from_pixel(code.width() + 160, code.height() + 88, [255].into());
+    imageops::overlay(&mut image, code, 40, 16);
+    image
+}
+
+/// The corners of the dark pixels of `image`, clockwise from the top-left.
+fn dark_corners(image: &GrayImage) -> [Point; 4] {
+    let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, pixel) in image.enumerate_pixels() {
+        if pixel.0[0] < 128 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    let [left, top, right, bottom] = [left, top, right, bottom].map(|v| v as f32);
+    [
+        Point::new(left, top),
+        Point::new(right, top),
+        Point::new(right, bottom),
+        Point::new(left, bottom),
+    ]
+}
+
+/// A 2D code's points are its four corners, clockwise from the top-left,
+/// whichever way it is turned or mirrored, quickly read or thoroughly; an
+/// app joining them in order draws its outline.
+#[test]
+fn a_2d_codes_points_are_its_corners_clockwise_from_the_top_left() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
+    for (format, name, text) in GENERATED {
+        let code = image::open(dir.join(format!("{name}.png")))
+            .unwrap()
+            .to_luma8();
+        let plain = off_center(&code);
+        let mirrored = imageops::flip_horizontal(&plain);
+        // rxing reads no mirrored PDF417 code.
+        let sides = if format == BarcodeFormat::Pdf417 {
+            &[(&plain, "plain")][..]
+        } else {
+            &[(&plain, "plain"), (&mirrored, "mirrored")][..]
+        };
+        for &(side, side_name) in sides {
+            for (turned, turn) in [
+                (side.clone(), 0),
+                (imageops::rotate90(side), 90),
+                (imageops::rotate180(side), 180),
+                (imageops::rotate270(side), 270),
+            ] {
+                let wanted = dark_corners(&turned);
+                for effort in [Effort::Fast, Effort::Thorough] {
+                    let case = format!("{name} {side_name} {turn} {effort:?}");
+                    let codes = decode(&mut decoder(&[format], effort, Region::WHOLE), &turned);
+                    assert_eq!(codes.len(), 1, "{case}: {codes:?}");
+                    assert_eq!(codes[0].raw_value, text, "{case}");
+                    let points = &codes[0].points;
+                    assert_eq!(points.len(), 4, "{case}: {points:?}");
+                    for (point, corner) in points.iter().zip(wanted) {
+                        assert!(
+                            (point.x - corner.x).abs() <= 3.0 && (point.y - corner.y).abs() <= 3.0,
+                            "{case}: {points:?}, wanted {wanted:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn formats_not_asked_for_are_not_read() {
     let photo = photo("qrcode-5", "01.png");

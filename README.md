@@ -83,12 +83,13 @@ interface DetectedBarcode {
   rawValue: string;
   format: BarcodeFormat;
   boundingBox: Rect; // { x, y, width, height }, in the ScannerView's points
-  points: Point[]; // the corners of a 2D code; the two ends of the line read across a linear code
+  points: Point[]; // a 2D code's four corners, clockwise from the one nearest the top-left; a linear code's two ends
 }
 ```
 
-A linear code's `boundingBox` is as high as the line read, which is no height at all: give its highlight a minimum
-size.
+A 2D code's `points` are its four corners whichever way it is turned, in perspective too, so joining them in order
+draws its outline. A linear code's are the two ends of the line read across it, and its `boundingBox` is as high as
+that line, which is no height at all: give its highlight a minimum size.
 
 ### `ScanArea`
 
