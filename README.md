@@ -2,33 +2,69 @@
 
 [![CI](https://github.com/DOHEX/nsh-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/DOHEX/nsh-scanner/actions/workflows/ci.yml)
 
-Live barcode and QR code scanning for [Native Shell (NSH)](https://nsh.dev) apps, as an
-[nshm](https://nsh.dev/docs/nshm.md): the camera's preview in the layout, codes decoded in Rust
-([rxing](https://crates.io/crates/rxing)), the same decoder on every platform.
+Live QR code and barcode scanning for [Native Shell (NSH)](https://nsh.dev) apps.
 
-The library draws nothing over the camera. The scan frame, its mask color, the highlights of codes, hints and
-result sheets are the app's views, placed in the same points the codes are reported in.
+`nsh-scanner` is an [nshm](https://nsh.dev/docs/nshm.md): put a `ScannerView` in your layout, get the camera's live
+preview, and receive the codes it sees, already placed in the view's own points. Decoding happens in Rust
+([rxing](https://crates.io/crates/rxing)), so every platform runs the same decoder.
+
+The library draws nothing over the camera. Scan frames, masks, highlights, hints and result sheets are your own
+views, so the scanner fits your app's design instead of the other way round.
+
+<!-- TODO: add a screenshot or GIF of examples/scan-demo here. -->
+
+> [!NOTE]
+> 0.1 is not released yet: the crate is not on crates.io, so `nsh add nsh-scanner` and the docs.rs link do not work
+> until it is. See [Install](#install) for using it from a checkout today.
+
+## Features
+
+- **Live camera preview** in your layout (Android Camera2), filling the view like a photo app's viewfinder.
+- **13 formats**: QR, Aztec, Data Matrix, PDF417, Code 128/39/93, Codabar, EAN-13/8, ITF, UPC-A/E.
+- **Codes in view coordinates**: each code's bounding box and corner points are in the `ScannerView`'s points, ready
+  to draw highlights over.
+- **Scan area**: a `ScanArea` limits reading to part of the view (faster) and can draw a mask outside it.
+- **Pause and hold a frame** while you show a result; every code in view is reported again when you go on.
+- **Each code reported once** while it stays in view, so you get no flood of duplicate events.
+- **Camera permission helpers**: `Scanner.available()`, `access()` and `requestAccess()`.
+- **Headless testing**: under `nsh test` a fake camera lets tests show the scanner codes.
+- **Rust decoder** you can use on its own, on any grayscale image.
 
 ## Platforms
 
-| Platform | `ScannerView` | `Scanner.available()` |
+| Platform | What `ScannerView` does | `Scanner.available()` |
 |---|---|---|
-| Android (API 26+) | The back camera (Camera2) | `true` on devices with a camera |
+| Android (API 26+) | Back camera (Camera2) | `true` on devices with a camera |
 | iOS | Planned | `false` |
-| Desktops, web | Children only; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
-| Headless tests (`nsh test`) | A fake camera the test shows codes to ([Testing](#testing)) | `true` |
+| Desktop, web | Shows only its children; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
+| `nsh test` (headless) | A fake camera that tests control ([Testing](#testing)) | `true` |
 
-## Install
+## Quick start
+
+### Install
+
+Once 0.1 is on crates.io:
 
 ```sh
 nsh add nsh-scanner
 ```
 
-The crate declares the Android `CAMERA` permission and carries its Java classes, so the app lists nothing more.
-Apps with a Rust nshm build their hosts with Cargo: the development machine and CI need a Rust toolchain
+Until then, clone this repository next to your app and depend on it by path in your app's `nsh.json`, the way
+[`examples/scan-demo`](examples/scan-demo/nsh.json) does:
+
+```json
+{
+  "dependencies": {
+    "nsh-scanner": { "path": "../nsh-scanner" }
+  }
+}
+```
+
+The crate declares Android's `CAMERA` permission and ships its Java classes, so your app adds nothing for them. Your
+development machine and CI need a Rust toolchain, since the app's hosts are built with Cargo
 ([Building with Rust](https://nsh.dev/docs/rust.md)).
 
-## Use
+### Scan
 
 ```tsx
 import { ScanArea, ScannerView } from "nsh-scanner";
@@ -43,87 +79,110 @@ import { ScanArea, ScannerView } from "nsh-scanner";
 </ScannerView>
 ```
 
+[`examples/scan-demo`](examples/scan-demo) is a complete app: permission screen, scan frame, highlights, choosing
+one of several codes, and a result sheet.
+
+## API
+
 ### `ScannerView`
 
-The camera's live view, filling the element as a photo app's viewfinder does (cut at the sides the element is
-narrower in), with its children over it.
+The camera's live view, with your views (its children) drawn over it. The preview fills the element and is cropped
+on the sides where the element is narrower.
 
 | Prop | Default | |
 |---|---|---|
-| `active` | `true` | Whether the camera runs. It also stops in the background and runs again when the app comes back. |
-| `paused` | `false` | Holds a frame and reads nothing more: the newest frame codes were read in, if that was in the last half second, else the newest frame, shown as the scanner read it (a little softer than the live preview). The camera stays open, so it goes on at once; then every code in view is new. |
-| `formats` | `["qr_code"]` | The formats read. Each one costs time on every frame. |
-| `accessibilityLabel` | | What screen readers say of the camera. |
-| `children` | | The app's views over the camera. A `ScanArea` among them is the part read. |
+| `active` | `true` | Whether the camera runs. It also stops while the app is in the background and restarts when it comes back. |
+| `paused` | `false` | Hold a frame and stop reading. See [Pausing](#pausing). |
+| `formats` | `["qr_code"]` | The formats to read. Each extra format costs time on every frame. |
+| `accessibilityLabel` | | What screen readers say for the camera. |
+| `children` | | Your views over the camera. A `ScanArea` among them sets the part that is read. |
 
-| Event | Data | |
+| Event | Data | When |
 |---|---|---|
-| `onReady` | | The camera's preview shows its first frame: once for each start of the camera (`active` turning true, the app back from the background, after an error); a camera started while paused tells once the pause ends. Until the first, the view shows no picture: bring in what is drawn over the camera here. |
-| `onScan` | `{ codes }` | Codes came into view. A code staying in view is reported once; out of view for a moment, after the camera started again or after a pause, it is new. |
-| `onPaused` | `{ codes }` | The view holds a frame: every code in it, none perhaps, placed where the held frame shows them. Once for each pause, whether the camera stops or runs meanwhile. |
-| `onPausedLayout` | `{ codes }` | The paused view turned with the display or changed size: `onPaused`'s codes, placed where the held frame shows them now. The pause goes on. Not told when `onPaused` had no codes. |
+| `onReady` | | The preview shows its first frame, once per camera start. The view shows no picture before this, so bring in your overlay here. |
+| `onScan` | `{ codes }` | New codes came into view. |
+| `onPaused` | `{ codes }` | The view now holds a frame. `codes` are all the codes in it (maybe none). Once per pause. |
+| `onPausedLayout` | `{ codes }` | While paused, the view rotated or resized: the same codes at their new places. Not sent if `onPaused` had none. |
 | `onError` | `{ code, message }` | The camera did not start, or stopped. Branch on `code`; `message` is for people and may change. |
 
-`paused` is what the view shows, `active` whether the camera runs; set them apart, in either order. A pause while
-the camera is stopped (not `active`, or the app in the background) holds the camera's last frame; only before its
-first frame is there none, and `onPaused` tells no codes. While paused the camera stops and runs again as `active`
-and the background say, under the frame held, which shows until the pause ends. So an app may close the camera
-while a result shows over the held frame: `paused={true} active={false}`. Going on while the camera is stopped
-takes the frame away.
+A camera start is `active` turning true, the app returning from the background, or a restart after an error. A
+camera that starts while paused sends `onReady` when the pause ends.
 
-Error codes: `EACCES` (the user refused the camera; only the system settings change that), `EBUSY` (another app has
-the camera), `EIO` (the camera failed), `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (no camera to scan with here). Later
-releases may add codes: give a branch on them a default. The camera tries again when `active` turns true again or
-the app comes back from the background.
+**Error codes**
 
-Formats, named as the web's `BarcodeDetector` names them: `qr_code`, `aztec`, `data_matrix`, `pdf417`, `code_128`,
+| `code` | Meaning |
+|---|---|
+| `EACCES` | The user refused the camera. Only the system settings can change that. |
+| `EBUSY` | Another app is using the camera. |
+| `EIO` | The camera failed. |
+| `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` | There is no camera to scan with on this platform. |
+
+Later releases may add codes, so give your branch a default. After an error the camera tries again when `active`
+turns true again or the app comes back from the background.
+
+**Formats** use the names of the web's `BarcodeDetector`: `qr_code`, `aztec`, `data_matrix`, `pdf417`, `code_128`,
 `code_39`, `code_93`, `codabar`, `ean_13`, `ean_8`, `itf`, `upc_a`, `upc_e`.
 
-Each code is a `DetectedBarcode`:
+**Each code** is a `DetectedBarcode`:
 
 ```ts
 interface DetectedBarcode {
   rawValue: string;
   format: BarcodeFormat;
   boundingBox: Rect; // { x, y, width, height }, in the ScannerView's points
-  points: Point[]; // a 2D code's four corners, clockwise from the one nearest the top-left; a linear code's two ends
+  points: Point[]; // 2D code: four corners, clockwise from the one nearest the top-left. Linear code: two ends.
 }
 ```
 
-A 2D code's `points` are its four corners whichever way it is turned, in perspective too, so joining them in order
-draws its outline. A linear code's are the two ends of the line read across it, and its `boundingBox` is as high as
-that line, which is no height at all: give its highlight a minimum size.
+A 2D code's `points` are its four corners however it is turned, in perspective too, so joining them in order draws
+its outline. A linear code's `points` are the two ends of the line read across it, so its `boundingBox` has no
+height: give its highlight a minimum size.
 
 ### `ScanArea`
 
-The part of its `ScannerView` that is read: wherever its classes lay it out among the view's children (or deeper).
-Fewer pixels read faster. It draws nothing itself.
+The part of its `ScannerView` that is read, wherever its classes place it among the view's children (or deeper).
+Fewer pixels read faster. It draws nothing itself. Use at most one per view.
 
 | Prop | |
 |---|---|
-| `maskClass` | Classes of the mask over the camera outside the area (`"bg-black/50"`). No mask without it. |
-| `maskStyle` | The mask's style over `maskClass`, such as a `createMotion` style to fade it in. |
-| `children` | What the app draws in the area: corner brackets, a scan line. |
+| `maskClass` | Classes for a mask over the camera outside the area, such as `"bg-black/50"`. No mask without it. |
+| `maskStyle` | A style for the mask on top of `maskClass`, such as a `createMotion` style to fade it in. |
+| `children` | What you draw in the area: corner brackets, a scan line. |
 
-One per view. It is measured whenever it or the scanner's view is laid out; its transforms do not move what is
-read.
+The area is measured whenever it or the scanner's view is laid out. Its transforms do not move what is read.
 
 ### `Scanner`
 
 | Function | |
 |---|---|
-| `available(): Promise<boolean>` | Whether there is a camera `ScannerView` scans with. |
+| `available(): Promise<boolean>` | Whether there is a camera that `ScannerView` can scan with. |
 | `access(): CameraAccess` | `"granted"`, `"notDetermined"`, `"denied"` or `"unavailable"`. Asks nothing. |
-| `requestAccess(): Promise<CameraAccess>` | Shows the system's prompt when it still can. `ScannerView` asks by itself when it starts; ask before to explain first why the app scans. |
+| `requestAccess(): Promise<CameraAccess>` | Shows the system prompt when it still can. `ScannerView` asks by itself when it starts; ask earlier if you want to explain first why the app scans. |
+
+### Pausing
+
+`paused` holds a frame on screen and stops reading. The held frame is the newest one codes were read in, if that was
+in the last half second, and otherwise the newest frame. It is shown as the scanner read it, a little softer than the
+live preview. The camera stays open, so scanning resumes at once, and every code in view counts as new again.
+
+`paused` controls what the view shows; `active` controls whether the camera runs. Set them independently, in either
+order:
+
+- Pausing while the camera is stopped holds the camera's last frame. Only before the camera's first frame is there
+  nothing to hold, and then `onPaused` has no codes.
+- While paused, the camera still stops and starts with `active` and the app's background state, behind the held
+  frame.
+- So you can close the camera while a result is shown over the held frame: `paused={true} active={false}`.
+- Resuming while the camera is stopped removes the held frame.
 
 ## Limits
 
-These are the current limits, not promises: later releases may read more.
+These are the current limits, not promises; later releases may read more.
 
 - Each frame reads at most one linear code (EAN, UPC, Code 128 and the like) and four 2D codes (QR, Aztec,
   Data Matrix, PDF417).
-- A code of the same format and text in view twice is reported once.
-- A code is new again after a second out of view.
+- A code with the same format and text in view twice is reported once.
+- A code counts as new again after one second out of view.
 - Frames are analyzed at up to 1280 pixels on their longer side.
 
 ## Recipes
@@ -142,12 +201,12 @@ These are the current limits, not promises: later releases may read more.
 </ScanArea>
 ```
 
-In a real app, use the theme's tokens instead of `black` and `white`.
+In a real app, use your theme's tokens instead of `black` and `white`.
 
 ### Show a result, then scan again
 
-A code that stays in view is not reported again, so a dialog that only closes would never see it twice. Pause
-instead: the frame holds while the dialog shows, and every code in view is new once it goes on.
+A code that stays in view is not reported again, so a dialog that just closes would never see the same code twice.
+Pause instead: the frame holds while the dialog shows, and every code in view is new once you go on.
 
 ```tsx
 const held = signal(false);
@@ -159,36 +218,17 @@ const held = signal(false);
 />;
 ```
 
-Draw over the held frame from `onPaused`'s codes: `onScan`'s may be a frame or two earlier and have moved. When
-`onPaused` has none, there is nothing to draw over: show `onScan`'s codes without highlights. When the user turns
-the phone while paused, `onPausedLayout` tells the same codes where the turned frame shows them: move what is drawn
-there, and open nothing again.
-
-Pausing at the first `onScan` holds the moment the first code came into view. When the user may be framing several
-codes, pause a moment later (the demo waits 300 ms): the view holds the newest frame codes were read in, and
-`onPaused` tells all of its codes.
-
-[`examples/scan-demo`](examples/scan-demo) is a complete app: permission screen, scan frame, highlights, a marker on
-each of several codes to choose one, and a result sheet.
+- Draw over the held frame from `onPaused`'s codes: `onScan`'s may be a frame or two older and have moved.
+- If `onPaused` has no codes, there is nothing to draw over: show `onScan`'s codes without highlights.
+- If the user rotates the phone while paused, `onPausedLayout` gives the same codes at their new places. Move your
+  highlights there; don't open anything again.
+- Pausing on the first `onScan` holds the moment the first code appeared. If the user may be framing several codes,
+  pause a moment later (the demo waits 300 ms), and `onPaused` will report all of them.
 
 ## Testing
 
-`nsh test` runs the app headless, where `ScannerView` scans with a fake camera. It starts as on a device whose user
-allowed the camera, seeing nothing, and the test shows it codes with `app.fake("nsh-scanner/camera", method, args)`:
-
-| Method | Args | |
-|---|---|---|
-| `show` | `[codes]` | What the camera sees from now on (`[]`: nothing). A running view that is not paused tells `onScan` of the codes it did not see before: in its `formats`, centered in its `ScanArea`. A code is `{ rawValue }`, with a `format` (`"qr_code"` when left out), and a `boundingBox` and `points` in the view's points; without them it is at the middle of the part read. |
-| `layout` | `[codes]` | The paused views turned: `onPausedLayout` with these codes, as given. Fails when no paused view holds codes. |
-| `fail` | `[code, message?]` | The running cameras stop: `onError`. They run again when `active` turns true again or the app comes back from the background. Fails when no camera runs. |
-| `access` | `[access]` | What `Scanner.access()` says from now on (`"granted"` at the start). A view starting while `"denied"` reports `EACCES`, while `"unavailable"` `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, and `available()` is false then. |
-| `answer` | `[access]` | What the user answers when asked (`"granted"` at the start): by `requestAccess()`, or by a view starting while `"notDetermined"`. |
-| `views` | `[]` | Each `ScannerView`, in the order made: `{ running, paused, formats }`. |
-
-A pause holds what the camera saw last and tells its codes; after a pause or a start every code in view is new, and
-each start tells `onReady`, as on a device. The fake keeps no time: a code leaves view when a `show` leaves it out.
-`Scanner`'s functions answer from the fake; to start the app with another access, stand in for them with `open`'s
-`modules`.
+Under `nsh test` the app runs headless and `ScannerView` uses a fake camera. It starts as if the user allowed the
+camera and it sees nothing. Tests control it with `app.fake("nsh-scanner/camera", method, args)`:
 
 ```tsx
 const app = await open("./App.tsx");
@@ -196,6 +236,20 @@ await app.waitFor("Point at a QR code");
 await app.fake("nsh-scanner/camera", "show", [[{ rawValue: "https://nsh.dev" }]]);
 await app.waitFor("https://nsh.dev");
 ```
+
+| Method | Args | |
+|---|---|---|
+| `show` | `[codes]` | What the camera sees from now on (`[]` for nothing). Running, unpaused views send `onScan` for codes they hadn't seen, if in their `formats`. A code is `{ rawValue }`, optionally with `format` (default `"qr_code"`), `boundingBox` and `points` in view points; without a place it sits in the middle of the part read. |
+| `layout` | `[codes]` | Paused views rotated: `onPausedLayout` with these codes, as given. Fails if no paused view holds codes. |
+| `fail` | `[code, message?]` | Running cameras stop with `onError`. They restart when `active` turns true again or the app returns from the background. Fails if no camera runs. |
+| `access` | `[access]` | What `Scanner.access()` returns from now on (`"granted"` at first). A view starting while `"denied"` reports `EACCES`; while `"unavailable"`, `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, and `available()` is false. |
+| `answer` | `[access]` | What the user answers when asked (`"granted"` at first), by `requestAccess()` or by a view starting while `"notDetermined"`. |
+| `views` | `[]` | Each `ScannerView`, in creation order: `{ running, paused, formats }`. |
+
+The fake behaves like a device: a pause holds what the camera saw last and reports its codes, every code in view is
+new after a pause or a start, and each start sends `onReady`. It keeps no time, so a code leaves view only when a
+`show` leaves it out. `Scanner`'s functions answer from the fake; to start the app with a different access, replace
+them with `open`'s `modules`.
 
 ## Rust
 
@@ -212,7 +266,8 @@ options.region = Region::new(0.1, 0.3, 0.8, 0.4);
 let codes = Decoder::new(options).decode(&image);
 ```
 
-See the [API documentation](https://docs.rs/nsh-scanner).
+The API documentation will be on [docs.rs](https://docs.rs/nsh-scanner) once the crate is published. Until then,
+build it locally with `cargo doc --open`.
 
 ## Versions
 
@@ -222,23 +277,25 @@ See the [API documentation](https://docs.rs/nsh-scanner).
 |---|---|---|
 | 0.1 | 0.9 | 1.97 (`nsh-core`'s) |
 
+Changes are in the [changelog](CHANGELOG.md).
+
 ## Developing
 
 ```sh
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-android/build.sh --check     # the committed jar is built from android/java
+android/build.sh --check     # the committed jar matches android/java
 ```
 
-and in `examples/scan-demo`: `nsh check`, `nsh build`, `nsh test`.
+In `examples/scan-demo`: `nsh check`, `nsh build`, `nsh test`.
 
-NSH packages Java as jars, never sources, so `android/nsh-scanner.jar` is committed. After changing
-`android/java`, run `android/build.sh` and commit the jar with the sources. It needs the JDK of the major version in
-`android/.java-version` and the SDK's API 35 platform and build tools; it also checks that the Java native methods
-match those `src/android.rs` registers.
+NSH packages Java as jars, never as sources, so `android/nsh-scanner.jar` is committed. After changing
+`android/java`, run `android/build.sh` and commit the jar together with the sources. It needs the JDK major version
+in `android/.java-version` and the Android SDK's API 35 platform and build tools. It also checks that the Java
+native methods match the ones `src/android.rs` registers.
 
-The design decisions are in [`docs/adr`](docs/adr).
+Design decisions are recorded in [`docs/adr`](docs/adr).
 
 ## License
 
