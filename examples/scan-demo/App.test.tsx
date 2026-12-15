@@ -96,7 +96,9 @@ test("a code the camera reads holds the frame and opens its result; Scan Again s
   await show(app, [{ rawValue: "https://nsh.dev" }]);
   await app.waitFor("Scanned code");
   expect(app.shows("text:https://nsh.dev")).toBe(true);
-  expect(await app.fake(CAMERA, "views")).toEqual([{ running: true, paused: true, formats: scanFormats }]);
+  expect(await app.fake(CAMERA, "views")).toEqual([
+    { running: true, paused: true, formats: scanFormats, torch: false, zoom: 1, facing: "back", tapToFocus: true },
+  ]);
   // The code taken away, the camera goes on and finds nothing.
   await show(app, []);
   await app.press("Scan Again");
