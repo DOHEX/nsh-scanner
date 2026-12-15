@@ -3,6 +3,8 @@
 
 use nsh_core::prelude::*;
 
+use crate::fake;
+
 /// What the user lets the app do with the camera.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PropEnum)]
 #[non_exhaustive]
@@ -28,17 +30,21 @@ pub struct Scanner;
 impl Scanner {
     /// Resolves with whether there is a camera `ScannerView` scans with:
     /// on Android devices with a camera; not on iOS (for now), the
-    /// desktops, the web or headless runs, where `ScannerView` reports
-    /// `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.
+    /// desktops or the web, where `ScannerView` reports
+    /// `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`. Headless runs answer from
+    /// the fake camera, as all three functions do.
     pub async fn available() -> bool {
-        platform::available()
+        match fake::installed() {
+            Some(fake) => fake.access() != CameraAccess::Unavailable,
+            None => platform::available(),
+        }
     }
 
     /// What the user lets the app do with the camera now:
     /// `"granted"`, `"notDetermined"`, `"denied"` or `"unavailable"`
     /// (no camera to scan with). Asks the user nothing.
     pub fn access() -> CameraAccess {
-        platform::access()
+        fake::installed().map_or_else(platform::access, |fake| fake.access())
     }
 
     /// Asks the user to let the app use the camera with the system's
@@ -46,7 +52,10 @@ impl Scanner {
     /// allows; resolves at once otherwise. `ScannerView` asks by itself
     /// when it starts; ask before to explain first why the app scans.
     pub async fn request_access() -> CameraAccess {
-        platform::request_access().await
+        match fake::installed() {
+            Some(fake) => fake.ask(),
+            None => platform::request_access().await,
+        }
     }
 }
 

@@ -17,5 +17,8 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 - `ScanArea`: the part of a `ScannerView` that is read, measured from its
   layout, with an optional mask outside it (`maskClass`, `maskStyle`).
 - `Scanner`: `available()`, `access()` and `requestAccess()` for the camera.
+- A fake camera for headless runs (`nsh test`), `"nsh-scanner/camera"`: the
+  test shows it codes with `app.fake`, and the view reports them as on a
+  device.
 - The decoding core for Rust: `Decoder`, `DecoderOptions`, `LumaImage`,
   `Rotation`, `Region`, `DetectedBarcode` and `BarcodeFormat`.

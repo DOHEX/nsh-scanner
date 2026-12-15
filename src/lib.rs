@@ -43,6 +43,7 @@
 //! ```
 
 mod decode;
+mod fake;
 mod format;
 mod geometry;
 mod image;
@@ -77,7 +78,11 @@ pub use crate::{
 fn native(registry: &mut Registry) {
     registry.register::<ScannerView>();
     registry.register::<ScanArea>();
-    registry.module::<Scanner>();
+    // The camera of headless runs, which only the headless driver
+    // installs.
+    registry
+        .module::<Scanner>()
+        .fake(fake::NAME, std::sync::Arc::new(fake::FakeCamera::default()));
 }
 
 /// The camera's view on Android, for the views of the hosts nsh builds

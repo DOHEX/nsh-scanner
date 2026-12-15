@@ -15,7 +15,8 @@ result sheets are the app's views, placed in the same points the codes are repor
 |---|---|---|
 | Android (API 26+) | The back camera (Camera2) | `true` on devices with a camera |
 | iOS | Planned | `false` |
-| Desktops, web, headless tests | Children only; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
+| Desktops, web | Children only; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
+| Headless tests (`nsh test`) | A fake camera the test shows codes to ([Testing](#testing)) | `true` |
 
 ## Install
 
@@ -169,6 +170,32 @@ codes, pause a moment later (the demo waits 300 ms): the view holds the newest f
 
 [`examples/scan-demo`](examples/scan-demo) is a complete app: permission screen, scan frame, highlights, a marker on
 each of several codes to choose one, and a result sheet.
+
+## Testing
+
+`nsh test` runs the app headless, where `ScannerView` scans with a fake camera. It starts as on a device whose user
+allowed the camera, seeing nothing, and the test shows it codes with `app.fake("nsh-scanner/camera", method, args)`:
+
+| Method | Args | |
+|---|---|---|
+| `show` | `[codes]` | What the camera sees from now on (`[]`: nothing). A running view that is not paused tells `onScan` of the codes it did not see before: in its `formats`, centered in its `ScanArea`. A code is `{ rawValue }`, with a `format` (`"qr_code"` when left out), and a `boundingBox` and `points` in the view's points; without them it is at the middle of the part read. |
+| `layout` | `[codes]` | The paused views turned: `onPausedLayout` with these codes, as given. Fails when no paused view holds codes. |
+| `fail` | `[code, message?]` | The running cameras stop: `onError`. They run again when `active` turns true again or the app comes back from the background. Fails when no camera runs. |
+| `access` | `[access]` | What `Scanner.access()` says from now on (`"granted"` at the start). A view starting while `"denied"` reports `EACCES`, while `"unavailable"` `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, and `available()` is false then. |
+| `answer` | `[access]` | What the user answers when asked (`"granted"` at the start): by `requestAccess()`, or by a view starting while `"notDetermined"`. |
+| `views` | `[]` | Each `ScannerView`, in the order made: `{ running, paused, formats }`. |
+
+A pause holds what the camera saw last and tells its codes; after a pause or a start every code in view is new, and
+each start tells `onReady`, as on a device. The fake keeps no time: a code leaves view when a `show` leaves it out.
+`Scanner`'s functions answer from the fake; to start the app with another access, stand in for them with `open`'s
+`modules`.
+
+```tsx
+const app = await open("./App.tsx");
+await app.waitFor("Point at a QR code");
+await app.fake("nsh-scanner/camera", "show", [[{ rawValue: "https://nsh.dev" }]]);
+await app.waitFor("https://nsh.dev");
+```
 
 ## Rust
 

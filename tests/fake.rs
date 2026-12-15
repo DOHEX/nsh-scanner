@@ -1,0 +1,237 @@
+//! The fake camera of headless runs (`"nsh-scanner/camera"`), driven as
+//! `nsh test` drives it: what the test shows it reaches the app as the
+//! view's events, as a device's camera would.
+
+use nsh_core::{element::Root, prelude::*};
+use nsh_engine::EngineConfig;
+use nsh_scanner::{
+    CameraAccess, DetectedBarcode, Scanner, ScannerViewEvent, scan_area, scanner_view,
+};
+use nsh_testing::Headless;
+use serde_json::{Value, json};
+
+const CAMERA: &str = "nsh-scanner/camera";
+
+/// `codes` as the app hears them: each code's text at its box's center.
+fn heard(codes: &[DetectedBarcode]) -> String {
+    let at = |code: &DetectedBarcode| {
+        let b = code.bounding_box;
+        format!(
+            "{}@{},{}",
+            code.raw_value,
+            b.x + b.width / 2.0,
+            b.y + b.height / 2.0
+        )
+    };
+    codes.iter().map(at).collect::<Vec<_>>().join(" ")
+}
+
+fn button(label: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
+    view().on_press(press).child(text(label))
+}
+
+/// A camera 400 × 800 points reading QR codes in a frame 200 points
+/// square at its middle, writing down what it hears, with the app's
+/// buttons over it to pause it and stop it.
+#[component]
+fn Screen() -> impl IntoElement {
+    let active = signal(true);
+    let paused = signal(false);
+    let log = signal(Vec::<String>::new());
+    let note = move |what: String| log.update(|log| log.push(what));
+    view()
+        .size_full()
+        .child(
+            scanner_view()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .active(move || active.get())
+                .paused(move || paused.get())
+                .child(scan_area().w(px(200.0)).h(px(200.0)))
+                .on_ready(move || note("ready".into()))
+                .on_scan(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Scan { codes } = event {
+                        note(format!("scan {}", heard(codes)));
+                    }
+                })
+                .on_paused(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Paused { codes } = event {
+                        note(format!("paused {}", heard(codes)));
+                    }
+                })
+                .on_paused_layout(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::PausedLayout { codes } = event {
+                        note(format!("moved {}", heard(codes)));
+                    }
+                })
+                .on_error(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Error { code, .. } = event {
+                        note(format!("error {code}"));
+                    }
+                }),
+        )
+        .child(
+            view()
+                .absolute()
+                .top(px(0.0))
+                .flex_row()
+                .child(button("Pause", move || paused.set(true)))
+                .child(button("Go on", move || paused.set(false)))
+                .child(button("Stop", move || active.set(false)))
+                .child(button("Start", move || active.set(true))),
+        )
+        .child(
+            text(move || log.get().join("; "))
+                .absolute()
+                .bottom(px(0.0)),
+        )
+}
+
+fn start() -> Headless {
+    let config = EngineConfig {
+        viewport: Size::new(px(400.0), px(800.0)),
+        ui_sets: vec![nsh_scanner::__nsh_native_module()],
+        ..EngineConfig::new(Root::of::<Screen>())
+    };
+    Headless::start(config).unwrap()
+}
+
+/// Asks the fake `method` with `args`.
+fn fake(app: &mut Headless, method: &str, args: Value) -> Result<Value, String> {
+    let args = args.as_array().cloned().unwrap_or_default();
+    app.call_fake(CAMERA, method, &args)
+}
+
+/// Waits until what the app wrote down so far is `wanted`, all of it.
+fn log_is(app: &mut Headless, wanted: &str) {
+    if let Err(error) = app.wait_for(&format!("text:{wanted}")) {
+        panic!("the app did not hear {wanted:?}: {error}");
+    }
+}
+
+/// The camera runs as on a device whose user allowed it: it tells the
+/// codes it reads when they come into view, once while they stay, in the
+/// formats read and in the frame only. A code the test leaves unplaced is
+/// at the frame's middle.
+#[test]
+fn a_running_camera_tells_the_codes_it_reads_once() {
+    let mut app = start();
+    log_is(&mut app, "ready");
+    let at =
+        |x: f32, y: f32| json!({ "x": x - 20.0, "y": y - 20.0, "width": 40.0, "height": 40.0 });
+    fake(
+        &mut app,
+        "show",
+        json!([[
+            { "rawValue": "a" },
+            { "rawValue": "4006381333931", "format": "ean_13" },
+            { "rawValue": "outside", "boundingBox": at(50.0, 50.0) },
+        ]]),
+    )
+    .unwrap();
+    log_is(&mut app, "ready; scan a@200,400");
+    fake(
+        &mut app,
+        "show",
+        json!([[{ "rawValue": "a" }, { "rawValue": "b", "boundingBox": at(150.0, 350.0) }]]),
+    )
+    .unwrap();
+    log_is(&mut app, "ready; scan a@200,400; scan b@150,350");
+    // Out of view, then back: new again.
+    fake(
+        &mut app,
+        "show",
+        json!([[{ "rawValue": "b", "boundingBox": at(150.0, 350.0) }]]),
+    )
+    .unwrap();
+    fake(&mut app, "show", json!([[{ "rawValue": "a" }]])).unwrap();
+    log_is(
+        &mut app,
+        "ready; scan a@200,400; scan b@150,350; scan a@200,400",
+    );
+
+    let refused = fake(&mut app, "show", json!([[{ "format": "qr_code" }]])).unwrap_err();
+    assert!(refused.contains("rawValue"), "{refused}");
+    assert_eq!(
+        fake(&mut app, "views", json!([])).unwrap(),
+        json!([{ "running": true, "paused": false, "formats": ["qr_code"] }])
+    );
+}
+
+/// A pause holds what the camera saw last and tells its codes; what the
+/// camera sees meanwhile is not read, a turn places the held codes anew,
+/// and after the pause every code in view is new. A camera started while
+/// paused is ready once the pause ends.
+#[test]
+fn a_pause_holds_what_the_camera_saw_last() {
+    let mut app = start();
+    fake(&mut app, "show", json!([[{ "rawValue": "a" }]])).unwrap();
+    app.press("Pause").unwrap();
+    log_is(&mut app, "ready; scan a@200,400; paused a@200,400");
+    fake(
+        &mut app,
+        "show",
+        json!([[{ "rawValue": "a" }, { "rawValue": "b" }]]),
+    )
+    .unwrap();
+    let turned = json!([[{ "rawValue": "a", "boundingBox": { "x": 380.0, "y": 180.0, "width": 40.0, "height": 40.0 } }]]);
+    fake(&mut app, "layout", turned).unwrap();
+    log_is(
+        &mut app,
+        "ready; scan a@200,400; paused a@200,400; moved a@400,200",
+    );
+
+    // Stopped and started while paused: ready when it goes on.
+    app.press("Stop").unwrap();
+    app.press("Start").unwrap();
+    app.press("Go on").unwrap();
+    log_is(
+        &mut app,
+        "ready; scan a@200,400; paused a@200,400; moved a@400,200; ready; scan a@200,400 b@200,400",
+    );
+    let refused = fake(&mut app, "layout", json!([[]])).unwrap_err();
+    assert!(refused.contains("no paused ScannerView"), "{refused}");
+}
+
+/// A failing camera stops and says why, until the app starts it again;
+/// one the user does not allow says `EACCES`, and asking the user takes
+/// the answer the test set.
+#[test]
+fn a_camera_fails_or_waits_for_the_user() {
+    let mut app = start();
+    log_is(&mut app, "ready");
+    fake(&mut app, "fail", json!(["EBUSY"])).unwrap();
+    log_is(&mut app, "ready; error EBUSY");
+    assert_eq!(
+        fake(&mut app, "views", json!([])).unwrap()[0]["running"],
+        json!(false)
+    );
+    fake(&mut app, "show", json!([[{ "rawValue": "a" }]])).unwrap();
+    assert!(
+        fake(&mut app, "fail", json!(["EIO"])).is_err(),
+        "no camera runs"
+    );
+    app.press("Stop").unwrap();
+    app.press("Start").unwrap();
+    log_is(&mut app, "ready; error EBUSY; ready; scan a@200,400");
+
+    fake(&mut app, "access", json!(["denied"])).unwrap();
+    assert_eq!(Scanner::access(), CameraAccess::Denied);
+    app.press("Stop").unwrap();
+    app.press("Start").unwrap();
+    log_is(
+        &mut app,
+        "ready; error EBUSY; ready; scan a@200,400; error EACCES",
+    );
+
+    fake(&mut app, "access", json!(["notDetermined"])).unwrap();
+    fake(&mut app, "answer", json!(["granted"])).unwrap();
+    app.press("Stop").unwrap();
+    app.press("Start").unwrap();
+    log_is(
+        &mut app,
+        "ready; error EBUSY; ready; scan a@200,400; error EACCES; ready; scan a@200,400",
+    );
+    assert_eq!(Scanner::access(), CameraAccess::Granted);
+}

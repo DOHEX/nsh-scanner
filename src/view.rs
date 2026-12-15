@@ -8,7 +8,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::{decode::DetectedBarcode, format::BarcodeFormat, geometry::Region, wire};
+use crate::{decode::DetectedBarcode, fake, format::BarcodeFormat, geometry::Region, wire};
 
 /// The native component of [`ScannerView`], which this crate registers on
 /// Android: for tests of the crate's own, not a part of its API.
@@ -74,10 +74,8 @@ pub struct ScanAreaProps {
 struct Surface {
     /// The scanner's view.
     view: ElementRef,
-    /// The longer side of the view, 0 until it is laid out: the mask
-    /// reaches that far from the area, to the view's edges whatever the
-    /// area's place in it.
-    reach: Signal<f32>,
+    /// The view's width and height, 0 until it is laid out.
+    size: Signal<(f32, f32)>,
     /// The area in the view, while one is, with its number: an area
     /// leaving clears only itself, not the one that came after it.
     area: Stored<Option<(u64, ElementRef)>>,
@@ -93,7 +91,7 @@ impl Surface {
     fn new() -> Self {
         Self {
             view: element_ref(),
-            reach: signal(0.0),
+            size: signal((0.0, 0.0)),
             area: stored(None),
             areas: stored(0),
             region: signal(Region::WHOLE),
@@ -216,10 +214,11 @@ pub(crate) fn scans_here() -> bool {
 ///
 /// The camera runs while `active` and the app is in the foreground; the
 /// system asks the user for it the first time. Where there is no camera to
-/// scan with (iOS for now, the desktops, the web, headless runs) the
-/// camera's place is empty and the view reports
-/// `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` when active; the children show
-/// all the same.
+/// scan with (iOS for now, the desktops, the web) the camera's place is
+/// empty and the view reports `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` when
+/// active; the children show all the same. Headless runs (`nsh test`)
+/// scan with a fake camera the test shows codes to
+/// (`"nsh-scanner/camera"`, the README's "Testing").
 #[component]
 pub fn ScannerView(props: ScannerViewProps, cx: Scope<ScannerViewEvent>) -> impl IntoElement {
     let surface = Surface::new();
@@ -228,21 +227,20 @@ pub fn ScannerView(props: ScannerViewProps, cx: Scope<ScannerViewEvent>) -> impl
         .overflow_hidden()
         .element_ref(&surface.view)
         .on_layout(move |frame: &Bounds<Points>| {
-            surface
-                .reach
-                .set(frame.size.width.0.max(frame.size.height.0));
+            surface.size.set((frame.size.width.0, frame.size.height.0));
             surface.place();
         })
-        .child(camera(&props, cx, surface.region))
+        .child(camera(&props, cx, surface))
         .child(props.children)
 }
 
-/// The camera's layer of a [`ScannerView`], reading `region` of it.
-fn camera(
-    props: &ScannerViewProps,
-    cx: Scope<ScannerViewEvent>,
-    region: Signal<Region>,
-) -> AnyElement {
+/// The camera's layer of a [`ScannerView`], reading the part of `surface`
+/// its area covers.
+fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surface) -> AnyElement {
+    if let Some(fake) = fake::installed() {
+        return fake::view_camera(fake, props, cx, surface.region, surface.size);
+    }
+    let region = surface.region;
     let ScannerViewProps {
         active,
         paused,
@@ -334,7 +332,14 @@ pub fn ScanArea(props: ScanAreaProps) -> impl IntoElement {
         mask_style,
         children,
     } = props;
-    let reach = move || surface.map_or(0.0, |s| s.reach.get());
+    // The mask reaches the view's longer side out from the area: to the
+    // view's edges, whatever the area's place in it.
+    let reach = move || {
+        surface.map_or(0.0, |s| {
+            let (width, height) = s.size.get();
+            width.max(height)
+        })
+    };
     view()
         .element_ref(&area)
         .on_layout(move |_: &Bounds<Points>| {

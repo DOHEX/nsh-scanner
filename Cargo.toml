@@ -53,6 +53,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 nsh-core = { version = "0.9", features = ["declarations"] }
 # Runs the component headless: what its element sends its native view.
 nsh-engine = { version = "0.9", default-features = false }
+# The driver of `nsh test`, which installs the fake camera: tests/fake.rs.
+nsh-testing = { version = "0.9", default-features = false }
 
 # The camera on Android: its permission, and the Java classes of the
 # preview (android/java, built by android/build.sh) that the packages nsh

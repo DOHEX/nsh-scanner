@@ -79,31 +79,36 @@ pub(crate) fn codes_of(data: &JsonValue) -> Vec<DetectedBarcode> {
         .and_then(JsonValue::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|code| {
-            let format = BarcodeFormat::from_name(code.get("format")?.as_str()?)?;
-            let points: Vec<Point> = code
-                .get("points")
-                .and_then(JsonValue::as_array)
-                .into_iter()
-                .flatten()
-                .map(|p| Point::new(number(p, "x"), number(p, "y")))
-                .collect();
-            let bounding_box = code.get("boundingBox").map_or_else(Rect::default, |b| {
-                Rect::new(
-                    number(b, "x"),
-                    number(b, "y"),
-                    number(b, "width"),
-                    number(b, "height"),
-                )
-            });
-            Some(DetectedBarcode {
-                raw_value: code.get("rawValue")?.as_str()?.to_owned(),
-                format,
-                bounding_box,
-                points,
-            })
-        })
+        .filter_map(code_of)
         .collect()
+}
+
+/// A code as TS has it (`{ rawValue, format, boundingBox, points }`);
+/// `None` without a text, or of no format this crate offers. A missing
+/// box or point list is empty.
+pub(crate) fn code_of(code: &JsonValue) -> Option<DetectedBarcode> {
+    let format = BarcodeFormat::from_name(code.get("format")?.as_str()?)?;
+    let points: Vec<Point> = code
+        .get("points")
+        .and_then(JsonValue::as_array)
+        .into_iter()
+        .flatten()
+        .map(|p| Point::new(number(p, "x"), number(p, "y")))
+        .collect();
+    let bounding_box = code.get("boundingBox").map_or_else(Rect::default, |b| {
+        Rect::new(
+            number(b, "x"),
+            number(b, "y"),
+            number(b, "width"),
+            number(b, "height"),
+        )
+    });
+    Some(DetectedBarcode {
+        raw_value: code.get("rawValue")?.as_str()?.to_owned(),
+        format,
+        bounding_box,
+        points,
+    })
 }
 
 /// The data of an `error` event: `{ code, message }`.
