@@ -68,7 +68,7 @@ at once; every state stays understandable without motion.
 | Hover on a `Button` (pointer devices only) | Transition: background wash, `instant`, ease-out | Instant |
 | Checking camera | No motion: nothing shows for the frame or two it takes (no spinner to flash) | Same |
 | Any state arriving (no camera, explainer, denied) | `createMotion`: rise 8pt and fade in, `slow`, out, inside `EmptyState` | At once |
-| Scanning arriving (after Allow Camera or after returning from Settings) | Scrim fades in `base`, out; brackets settle from 1.08 to 1 while fading in, `slow`, out; hint rises 8pt and fades in, `slow`, out, after `fast` | At once |
+| Scanning arriving (after Allow Camera or after returning from Settings) | Nothing over the dark camera until its picture shows (`onReady`); then the scrim fades in `base`, out; brackets settle from 1.08 to 1 while fading in, `slow`, out; hint rises 8pt and fades in, `slow`, out, after `fast` | At once |
 | Camera preview | No motion: the live camera is the motion | Same |
 | Scan frame after rotation | No motion: the frame (`ScanArea`) and its scrim follow the system's rotation in the same layout, by their `portrait`/`landscape` classes | Same |
 | Code read | The camera runs on for 300 ms, so the other codes being framed come in; then it holds its frame (`paused`) until the sheet closes, with the success haptic, and the highlight box of the one code in the held frame (`onPaused`) scales 0.94 to 1 and fades in over it, `fast`, soft; a held frame with no codes gets no box, and the sheet opens at once | Box at once |

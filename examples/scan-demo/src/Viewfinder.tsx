@@ -37,6 +37,8 @@ const problems: Record<CameraProblem, { title: string; description: string }> = 
  */
 export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => void }) {
   const cameraOn = signal(true);
+  /** The camera's picture showed: the scan frame comes in with it. */
+  const ready = signal(false);
   const problem = signal<CameraProblem | null>(null);
   const sheetOpen = signal(false);
   /** The camera holds the frame a code was read in, from the read until the sheet closes. */
@@ -207,12 +209,13 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
         paused={held()}
         formats={scanFormats}
         accessibilityLabel="Camera viewfinder"
+        onReady={() => ready.set(true)}
         onScan={onScan}
         onPaused={onPaused}
         onPausedLayout={onPausedLayout}
         onError={onError}
       >
-        <Reticle choosing={picks().length > 0} />
+        <Reticle ready={ready()} choosing={picks().length > 0} />
         <View class="pointer-events-none absolute inset-0" style={hitsLayer.style} accessibilityElementsHidden>
           <Each of={hits()} key={codeKey}>
             {(code) => <Highlight code={code} />}
@@ -236,12 +239,32 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
 }
 
 /**
- * The scan frame: what the camera reads, with the scrim outside it, its corner brackets and the hint under it.
- * Portrait gets a square across most of the width; landscape a frame as tall as the room and up to 1.5 times as
- * wide, which barcodes fill better.
+ * The scan frame: what the camera reads, with the scrim outside it, its corner brackets and the hint under it, which
+ * come in once the camera's picture shows (`ready`); the part read is the frame's from the start. Portrait gets a
+ * square across most of the width; landscape a frame as tall as the room and up to 1.5 times as wide, which barcodes
+ * fill better.
  */
-function Reticle(props: { choosing: boolean }) {
-  const scrim = createMotion({ enter: motion.fade() });
+function Reticle(props: { ready: boolean; choosing: boolean }) {
+  const scrim = createMotion();
+  effect(() => {
+    if (props.ready) void scrim.play(motion.fade());
+  });
+  return (
+    <ScanArea
+      testID="scan-frame"
+      class="pointer-events-none aspect-square w-[72%] landscape:aspect-3/2 landscape:h-full landscape:max-w-[72%] landscape:w-auto"
+      maskClass={props.ready ? "bg-scrim" : null}
+      maskStyle={scrim.style}
+    >
+      <If when={props.ready}>
+        <FrameMarks choosing={props.choosing} />
+      </If>
+    </ScanArea>
+  );
+}
+
+/** The scan frame's corner brackets and the hint under it, arriving as they mount. */
+function FrameMarks(props: { choosing: boolean }) {
   const brackets = createMotion({ enter: motion.settle() });
   const hint = createMotion({ enter: motion.rise(duration.fast) });
   // The hint says what to do now: its new text rises in.
@@ -255,12 +278,7 @@ function Reticle(props: { choosing: boolean }) {
     void hint.play(motion.relabel());
   });
   return (
-    <ScanArea
-      testID="scan-frame"
-      class="pointer-events-none aspect-square w-[72%] landscape:aspect-3/2 landscape:h-full landscape:max-w-[72%] landscape:w-auto"
-      maskClass="bg-scrim"
-      maskStyle={scrim.style}
-    >
+    <View class="absolute inset-0">
       <View class="absolute inset-0" style={brackets.style} accessibilityElementsHidden>
         <View class="absolute left-0 top-0 size-8 rounded-tl-(--radius) border-l-4 border-t-4 border-scan-frame" />
         <View class="absolute right-0 top-0 size-8 rounded-tr-(--radius) border-r-4 border-t-4 border-scan-frame" />
@@ -272,7 +290,7 @@ function Reticle(props: { choosing: boolean }) {
           {props.choosing ? "Choose a code" : "Point at a QR code or barcode"}
         </Text>
       </View>
-    </ScanArea>
+    </View>
   );
 }
 

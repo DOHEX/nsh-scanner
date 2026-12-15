@@ -1,4 +1,9 @@
-import { expect, open, test } from "nsh/test";
+import type { DetectedBarcode } from "nsh-scanner";
+import { type App, expect, open, test } from "nsh/test";
+import { scanFormats } from "./src/scan";
+
+/** The camera headless runs scan with: the test shows it codes. */
+const CAMERA = "nsh-scanner/camera";
 
 const camera = (access: string) => ({
   "nsh-scanner": {
@@ -8,8 +13,33 @@ const camera = (access: string) => ({
   },
 });
 
+/** A QR code 40 points square centered at (`x`, `y`) of the camera's view. */
+const code = (rawValue: string, x: number, y: number): DetectedBarcode => ({
+  rawValue,
+  format: "qr_code",
+  boundingBox: { x: x - 20, y: y - 20, width: 40, height: 40 },
+  points: [],
+});
+
+/** What the camera sees from now on. */
+const show = (app: App, codes: Partial<DetectedBarcode>[]) => app.fake(CAMERA, "show", [codes]);
+
+/** Whether the camera holds its frame. */
+const held = async (app: App) => ((await app.fake(CAMERA, "views")) as { paused: boolean }[])[0].paused;
+
+/** The middle of what `selector` names. */
+const middle = (app: App, selector: string) => {
+  const box = app.layout(selector)!;
+  return [box.x + box.width / 2, box.y + box.height / 2];
+};
+
+/** Two codes side by side in the portrait scan frame (390 × 844, centered at 195, 422). */
+const pair = [code("https://nsh.dev/a", 95, 400), code("https://nsh.dev/b", 275, 400)];
+const markerA = "label:QR code, https://nsh.dev/a";
+const markerB = "label:QR code, https://nsh.dev/b";
+
 test("a device with no camera says so", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", { modules: { "nsh-scanner": { "Scanner.available": false } } });
   await app.waitFor("No camera to scan with");
   expect(app.shows("label:Camera viewfinder")).toBe(false);
 });
@@ -58,4 +88,70 @@ test("a refused camera leads to Settings", async () => {
   await app.waitFor("Camera access is off");
   await app.press("Open Settings");
   await app.waitUntil(() => opened === 1);
+});
+
+test("a code the camera reads holds the frame and opens its result; Scan Again scans on", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("Point at a QR code or barcode");
+  await show(app, [{ rawValue: "https://nsh.dev" }]);
+  await app.waitFor("Scanned code");
+  expect(app.shows("text:https://nsh.dev")).toBe(true);
+  expect(await app.fake(CAMERA, "views")).toEqual([{ running: true, paused: true, formats: scanFormats }]);
+  // The code taken away, the camera goes on and finds nothing.
+  await show(app, []);
+  await app.press("Scan Again");
+  await app.waitFor("Scanned code", { state: "gone" });
+  await app.wait(600);
+  expect(await held(app)).toBe(false);
+});
+
+test("several codes are marked to choose one; closing its sheet brings the choice back", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("Point at a QR code or barcode");
+  await show(app, pair);
+  await app.waitFor("Choose a code");
+  expect(middle(app, markerA)).toEqual([95, 400]);
+  expect(middle(app, markerB)).toEqual([275, 400]);
+
+  await app.press(markerB);
+  await app.waitFor("Scanned code");
+  expect(app.shows("text:https://nsh.dev/b")).toBe(true);
+  expect(app.shows("text:https://nsh.dev/a")).toBe(false);
+  // Closed: the same held frame to choose from, though the codes left the camera meanwhile.
+  await show(app, []);
+  await app.back();
+  await app.waitFor(markerA);
+  expect(await held(app)).toBe(true);
+
+  // Cancelled: the camera goes on, and the codes turned down, back in view, are not taken again at once.
+  await app.press("label:Cancel");
+  await app.waitFor(markerA, { state: "gone" });
+  await app.waitFor("Point at a QR code or barcode");
+  await show(app, pair);
+  await app.wait(1000);
+  expect(app.shows("Choose a code")).toBe(false);
+  expect(await held(app)).toBe(false);
+});
+
+test("the markers move with their codes when the phone turns", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("Point at a QR code or barcode");
+  await show(app, pair);
+  await app.waitFor("Choose a code");
+  await app.setViewport(844, 390);
+  await app.fake(CAMERA, "layout", [[code("https://nsh.dev/a", 320, 195), code("https://nsh.dev/b", 520, 195)]]);
+  await app.waitUntil(() => middle(app, markerA)[0] === 320);
+  expect(middle(app, markerA)).toEqual([320, 195]);
+  expect(middle(app, markerB)).toEqual([520, 195]);
+});
+
+test("a camera another app took says so, and Try Again runs it again", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("Point at a QR code or barcode");
+  await app.fake(CAMERA, "fail", ["EBUSY"]);
+  await app.waitFor("Camera is busy");
+  await app.press("Try Again");
+  await app.waitFor("Camera is busy", { state: "gone" });
+  await show(app, [{ rawValue: "https://nsh.dev" }]);
+  await app.waitFor("Scanned code");
 });
