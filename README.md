@@ -50,7 +50,7 @@ narrower in), with its children over it.
 | Prop | Default | |
 |---|---|---|
 | `active` | `true` | Whether the camera runs. It also stops in the background and runs again when the app comes back. |
-| `paused` | `false` | Holds the last frame and reads nothing more; the camera stays open, so it goes on at once. |
+| `paused` | `false` | Holds a frame and reads nothing more: the newest frame codes were read in, if that was in the last half second, else the newest frame, shown as the scanner read it (a little softer than the live preview). The camera stays open, so it goes on at once. |
 | `formats` | `["qr_code"]` | The formats read. Each one costs time on every frame. |
 | `accessibilityLabel` | | What screen readers say of the camera. |
 | `children` | | The app's views over the camera. A `ScanArea` among them is the part read. |
@@ -58,7 +58,7 @@ narrower in), with its children over it.
 | Event | Data | |
 |---|---|---|
 | `onScan` | `{ codes }` | Codes came into view. A code staying in view is reported once; out of view for a second, or after the camera started again, it is new. |
-| `onPaused` | `{ codes }` | The view holds a frame: every code in it, none perhaps, placed where the held frame shows them. |
+| `onPaused` | `{ codes }` | The view holds a frame: every code in it, none perhaps, placed where the held frame shows them. Once for each pause. |
 | `onError` | `{ code, message }` | The camera did not start, or stopped. Branch on `code`; `message` is for people and may change. |
 
 Error codes: `EACCES` (the user refused the camera; only the system settings change that), `EBUSY` (another app has
@@ -147,7 +147,8 @@ const held = signal(false);
 />;
 ```
 
-Draw over the held frame from `onPaused`'s codes: `onScan`'s are a few frames earlier and may have moved.
+Draw over the held frame from `onPaused`'s codes: `onScan`'s may be a frame or two earlier and have moved. When
+`onPaused` has none, there is nothing to draw over: show `onScan`'s codes without highlights.
 
 [`examples/scan-demo`](examples/scan-demo) is a complete app: permission screen, scan frame, highlights and a result
 sheet.

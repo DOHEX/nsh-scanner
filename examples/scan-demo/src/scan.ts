@@ -37,12 +37,6 @@ export function codeKey(code: DetectedBarcode) {
   return `${code.format}:${code.rawValue}`;
 }
 
-/** `known` with the codes of `more` it does not hold yet. */
-export function withCodes(known: DetectedBarcode[], more: DetectedBarcode[]) {
-  const keys = new Set(known.map(codeKey));
-  return [...known, ...more.filter((code) => !keys.has(codeKey(code)))];
-}
-
 /** The smallest a highlight is drawn: a linear code's box has no height to see (points). */
 const MIN_HIGHLIGHT = 28;
 

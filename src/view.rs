@@ -21,6 +21,18 @@ pub struct ScannerViewProps {
     /// app is in the background, and runs again when the app comes back.
     #[prop(default = true)]
     pub active: Prop<bool>,
+    /// Whether the view holds a frame, reading nothing more (default
+    /// false): while the app shows what was read, or asks which of the
+    /// codes the user means. It holds the newest frame codes were read in,
+    /// if they were read in the last half second (the frame the app most
+    /// likely paused for), else the newest frame, shown as the scanner
+    /// read it: a little softer than the live preview. `onPaused` then
+    /// tells the codes in it. The camera stays open, so it goes on at
+    /// once; then every code in view is reported again, the ones the app
+    /// paused for too. Back from the background still paused, it shows the
+    /// frame it held, and `onPaused` is not told again.
+    #[prop(default = false)]
+    pub paused: Prop<bool>,
     /// The formats read (default `["qr_code"]`). Each one costs time on
     /// every frame.
     #[prop(default = vec![BarcodeFormat::QrCode])]
@@ -129,6 +141,15 @@ pub enum ScannerViewEvent {
         /// The codes, each with its text, format and place in the view.
         codes: Vec<DetectedBarcode>,
     },
+    /// The view holds a frame (`paused`): all the codes in it, none
+    /// perhaps, placed where the held frame shows them; none when the view
+    /// had no frame to hold. Told once for each pause. The frame may be a
+    /// little later than the one `onScan` told of, the codes moved since:
+    /// draw over the held frame from these.
+    Paused {
+        /// The codes, each with its text, format and place in the view.
+        codes: Vec<DetectedBarcode>,
+    },
     /// The camera did not start, or stopped. It tries again when `active`
     /// turns true again, or the app comes back from the background.
     Error {
@@ -191,6 +212,7 @@ fn camera(
 ) -> AnyElement {
     let ScannerViewProps {
         active,
+        paused,
         formats,
         accessibility_label,
         ..
@@ -219,6 +241,7 @@ fn camera(
         .prop("running", move || {
             JsonValue::Bool(active.get() && lifecycle() != Lifecycle::Background)
         })
+        .prop("paused", move || JsonValue::Bool(paused.get()))
         .prop("formats", move || wire::formats_json(&formats.get()))
         .prop("scanArea", move || wire::region_json(region.get()))
         .accessible(true)
@@ -230,6 +253,9 @@ fn camera(
                     cx.emit(ScannerViewEvent::Scan { codes });
                 }
             }
+            "paused" => cx.emit(ScannerViewEvent::Paused {
+                codes: wire::codes_of(&event.data),
+            }),
             "error" => cx.emit(ScannerViewEvent::Error {
                 code: wire::text(&event.data, "code"),
                 message: wire::text(&event.data, "message"),

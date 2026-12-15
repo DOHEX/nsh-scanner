@@ -3,12 +3,13 @@
 //! The camera is the crate's Java library (`android/java`, packaged as
 //! `android/nsh-scanner.jar` through `[package.metadata.nsh.android]`):
 //! `nsh.scanner.ScannerCamera`, one per element, shows the back camera's
-//! preview in a `TextureView` and hands each frame's luminance plane to
-//! [`frame`], a native method this module registers on the class, which
-//! offers it to the element's [`Pipeline`]. Codes and errors reach the
-//! element as its native events (`scan`, `error`); the camera's
-//! permission is asked through NSH's prompts ([`permissions`]) when the
-//! element first runs the camera.
+//! preview in a `TextureView` and hands each frame's planes to [`frame`],
+//! a native method this module registers on the class, which offers them
+//! to the element's [`Pipeline`]; the picture of the frame a pause holds
+//! goes back to the camera to show over its preview ([`show_still`]).
+//! Codes and errors reach the element as its native events (`scan`,
+//! `paused`, `error`); the camera's permission is asked through NSH's
+//! prompts ([`permissions`]) when the element first runs the camera.
 
 use std::{
     collections::HashMap,
@@ -38,7 +39,8 @@ use nsh_core::JsonValue;
 use crate::{
     image::{LumaImage, Rotation},
     module::CameraAccess,
-    pipeline::{Config, Feeder, Pipeline},
+    picture::Chroma,
+    pipeline::{Config, Feeder, Pipeline, Report},
     view::VIEW_COMPONENT,
     wire,
 };
@@ -105,16 +107,11 @@ impl Scanner {
             &class,
             &[NativeMethod {
                 name: "frame".into(),
-                sig: "(JLjava/nio/ByteBuffer;IIIIFF)V".into(),
+                sig: "(JLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIIIIFF)V"
+                    .into(),
                 fn_ptr: frame as *mut c_void,
             }],
         )?;
-        let tell = Attached(Some(context.clone()));
-        let pipeline = Pipeline::start(move |codes| {
-            if let Some(context) = &tell.0 {
-                context.emit("scan", wire::scan_json(&codes));
-            }
-        });
         let told = context.clone();
         let listener = proxy::implement(
             env,
@@ -146,9 +143,26 @@ impl Scanner {
         let view = env
             .call_method(&camera, "view", "()Landroid/view/View;", &[])?
             .l()?;
+        let camera = env.new_global_ref(camera)?;
+        let tell = Attached(Some((context.clone(), camera.clone())));
+        let pipeline = Pipeline::start(move |report| {
+            let Some((context, camera)) = &tell.0 else {
+                return;
+            };
+            match report {
+                Report::Scan(codes) => context.emit("scan", wire::scan_json(&codes)),
+                Report::Still {
+                    pause,
+                    rgba,
+                    width,
+                    height,
+                } => show_still(camera, pause, rgba, (width, height)),
+                Report::Held(codes) => context.emit("paused", wire::scan_json(&codes)),
+            }
+        });
         feeders().insert(handle, pipeline.feeder());
         Ok(Self {
-            camera: env.new_global_ref(camera)?,
+            camera,
             view: env.new_global_ref(view)?,
             _listener: listener,
             handle,
@@ -255,6 +269,18 @@ impl NativeComponent for Scanner {
                     }
                 }
             }
+            "paused" => {
+                let paused = value.and_then(JsonValue::as_bool).unwrap_or(false);
+                let pause = self.pipeline.pause(paused);
+                if let Err(error) = env.call_method(
+                    &self.camera,
+                    "setPaused",
+                    "(ZJ)V",
+                    &[JValue::Bool(paused.into()), JValue::Long(pause as jlong)],
+                ) {
+                    log::error!("nsh-scanner: the camera was not paused or resumed: {error}");
+                }
+            }
             "formats" => {
                 self.config.formats = wire::formats_of(value);
                 self.pipeline.configure(self.config.clone());
@@ -276,28 +302,28 @@ impl NativeComponent for Scanner {
     }
 }
 
-/// `ScannerCamera.frame`: a frame's luminance plane, which Java closes
-/// once this returns. Never unwinds into Java.
+/// `ScannerCamera.frame`: a frame's planes, which Java closes once this
+/// returns: its luminance (`luma`, rows `row_stride` bytes apart) and
+/// chroma (`u` and `v`, samples `chroma_pixel_stride` bytes apart in rows
+/// `chroma_row_stride` apart). Never unwinds into Java.
 extern "system" fn frame(
     env: JNIEnv<'_>,
     _class: JClass<'_>,
     handle: jlong,
     luma: JByteBuffer<'_>,
+    u: JByteBuffer<'_>,
+    v: JByteBuffer<'_>,
     width: jint,
     height: jint,
     row_stride: jint,
+    chroma_row_stride: jint,
+    chroma_pixel_stride: jint,
     rotation: jint,
     view_width: jfloat,
     view_height: jfloat,
 ) {
     let read = panic::catch_unwind(AssertUnwindSafe(|| {
         let Some(feeder) = feeders().get(&handle).cloned() else {
-            return;
-        };
-        let (Ok(address), Ok(len)) = (
-            env.get_direct_buffer_address(&luma),
-            env.get_direct_buffer_capacity(&luma),
-        ) else {
             return;
         };
         let (Ok(width), Ok(height), Ok(row_stride)) = (
@@ -307,13 +333,28 @@ extern "system" fn frame(
         ) else {
             return;
         };
-        // SAFETY: the plane of an `Image` Java holds open until this
-        // returns; nothing writes it meanwhile.
-        let data = unsafe { std::slice::from_raw_parts(address, len) };
-        match LumaImage::with_row_stride(data, width, height, row_stride) {
+        // SAFETY: the planes of an `Image` Java holds open until this
+        // returns; nothing writes them meanwhile.
+        let (luma, u, v) = unsafe { (bytes(&env, &luma), bytes(&env, &u), bytes(&env, &v)) };
+        let Some(luma) = luma else {
+            return;
+        };
+        match LumaImage::with_row_stride(luma, width, height, row_stride) {
             Ok(image) => {
+                let chroma = match (
+                    u,
+                    v,
+                    usize::try_from(chroma_row_stride),
+                    usize::try_from(chroma_pixel_stride),
+                ) {
+                    (Some(u), Some(v), Ok(row_stride), Ok(pixel_stride)) => {
+                        Chroma::new(u, v, row_stride, pixel_stride, (width, height))
+                    }
+                    _ => None,
+                };
                 feeder.offer(
                     &image.rotated(rotation_of(rotation)),
+                    chroma,
                     (view_width, view_height),
                 );
             }
@@ -322,6 +363,46 @@ extern "system" fn frame(
     }));
     if read.is_err() {
         log::error!("nsh-scanner: reading a frame panicked");
+    }
+}
+
+/// The bytes of a direct buffer.
+///
+/// # Safety
+///
+/// Nothing may write or free the buffer's memory while the bytes are
+/// read.
+unsafe fn bytes<'a>(env: &JNIEnv<'_>, buffer: &JByteBuffer<'_>) -> Option<&'a [u8]> {
+    let address = env.get_direct_buffer_address(buffer).ok()?;
+    let len = env.get_direct_buffer_capacity(buffer).ok()?;
+    // SAFETY: the buffer's memory, `len` bytes from `address`, which the
+    // caller keeps as it is.
+    Some(unsafe { std::slice::from_raw_parts(address, len) })
+}
+
+/// Hands the camera the picture of the frame pause `pause` holds, to show
+/// over its preview: `size` pixels as the camera stores them, four bytes
+/// of RGBA each. On the decoding thread.
+fn show_still(camera: &GlobalRef, pause: u64, rgba: &[u8], (width, height): (u32, u32)) {
+    let shown = nsh::with_env(|env| {
+        // SAFETY: `showHeld` only reads the buffer, copies it before it
+        // returns, and keeps no reference to it; `rgba` outlives the call.
+        let pixels = unsafe { env.new_direct_byte_buffer(rgba.as_ptr().cast_mut(), rgba.len()) }?;
+        env.call_method(
+            camera,
+            "showHeld",
+            "(JLjava/nio/ByteBuffer;II)V",
+            &[
+                JValue::Long(pause as jlong),
+                JValue::Object(&pixels),
+                JValue::Int(width as jint),
+                JValue::Int(height as jint),
+            ],
+        )
+        .map(drop)
+    });
+    if let Err(error) = shown {
+        log::error!("nsh-scanner: the held frame was not shown: {error}");
     }
 }
 
@@ -335,12 +416,12 @@ fn rotation_of(degrees: jint) -> Rotation {
     }
 }
 
-/// An element's context held by a thread of the crate's own (the
-/// decoding thread): its JNI reference goes with the thread attached to
-/// the VM, as JNI wants.
-struct Attached(Option<ComponentContext>);
+/// An element's references held by a thread of the crate's own (the
+/// decoding thread): they go with the thread attached to the VM, as JNI
+/// wants.
+struct Attached<T>(Option<T>);
 
-impl Drop for Attached {
+impl<T> Drop for Attached<T> {
     fn drop(&mut self) {
         let context = self.0.take();
         let _ = nsh::with_env(move |_| {

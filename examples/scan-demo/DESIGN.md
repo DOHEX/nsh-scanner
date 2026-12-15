@@ -69,7 +69,7 @@ at once; every state stays understandable without motion.
 | Scanning arriving (after Allow Camera or after returning from Settings) | Scrim fades in `base`, out; brackets settle from 1.08 to 1 while fading in, `slow`, out; hint rises 8pt and fades in, `slow`, out, after `fast` | At once |
 | Camera preview | No motion: the live camera is the motion | Same |
 | Scan frame after rotation | No motion: the frame (`ScanArea`) and its scrim follow the system's rotation in the same layout, by their `portrait`/`landscape` classes | Same |
-| Code read | Highlight boxes scale 0.94 to 1 and fade in, `fast`, soft; success haptic | Boxes at once |
+| Code read | Success haptic at the read; the camera holds its frame (`paused`) until the sheet closes, and the highlight boxes of the codes in the held frame (`onPaused`) scale 0.94 to 1 and fade in over it, `fast`, soft; a held frame with no codes gets no boxes, and the sheet opens at once | Boxes at once |
 | Highlights leaving as the sheet opens | One layer fades out, `base`, in | At once |
 | Result sheet opens / closes | The `Sheet`'s own: slides from the bottom while its backdrop (`scrim`) fades | The sheet's own, at once |
 | Copy to Copied | Glyph swap in `Button`: Copy shrinks and fades out `fast`, Check grows in `base`; swaps back after 2 s | At once |

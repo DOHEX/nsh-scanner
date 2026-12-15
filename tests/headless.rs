@@ -203,6 +203,28 @@ fn ScanScreen() -> impl IntoElement {
         .child(text(move || heard.get()).absolute().bottom(px(0.0)))
 }
 
+/// A camera that holds its frame at the first code, and shows the codes
+/// in the held frame.
+#[component]
+fn HoldAtScan() -> impl IntoElement {
+    let paused = signal(false);
+    let heard = signal(String::from("Live"));
+    view()
+        .size_full()
+        .child(
+            scanner_view()
+                .flex_1()
+                .paused(move || paused.get())
+                .on_scan(move |_: &ScannerViewEvent| paused.set(true))
+                .on_paused(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Paused { codes } = event {
+                        heard.set(format!("Held {}", codes.len()));
+                    }
+                }),
+        )
+        .child(text(move || heard.get()))
+}
+
 /// A camera with a scan frame until the first code, then without one.
 #[component]
 fn FrameUntilScan() -> impl IntoElement {
@@ -339,6 +361,38 @@ fn the_mask_covers_the_view_around_the_area() {
     assert!(!laid.iter().any(|frame| frame[2] >= PORTRAIT.1), "{laid:?}");
 }
 
+/// The app pausing the view reaches the camera, and the codes of the
+/// frame it holds come back as `onPaused`, none perhaps.
+#[test]
+fn a_paused_view_tells_the_codes_of_the_frame_it_holds() {
+    let (engine, rx) = start(Root::of::<HoldAtScan>(), Os::Android);
+    let mounted = until(&rx, |batch| shows(batch, "Live"));
+    let camera = cameras(&mounted)[0];
+    assert_eq!(prop(&mounted, camera, "paused"), Some(json!(false)));
+    let code = json!({
+        "rawValue": "x",
+        "format": "qr_code",
+        "boundingBox": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
+        "points": [],
+    });
+    native_event(&engine, camera, "scan", json!({ "codes": [code] }));
+    let paused = until(&rx, |batch| sent(batch, camera, "paused"));
+    assert_eq!(prop(&paused, camera, "paused"), Some(json!(true)));
+
+    native_event(&engine, camera, "paused", json!({ "codes": [code, code] }));
+    assert!(
+        until(&rx, |batch| shows(batch, "Held 2"))
+            .iter()
+            .any(|b| shows(b, "Held 2"))
+    );
+    native_event(&engine, camera, "paused", json!({ "codes": [] }));
+    assert!(
+        until(&rx, |batch| shows(batch, "Held 0"))
+            .iter()
+            .any(|b| shows(b, "Held 0"))
+    );
+}
+
 /// The camera stops while the app is in the background, not while the
 /// system only shows something over it, and runs again when it is back.
 #[test]
@@ -414,6 +468,8 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         "export declare const ScanArea: ((props: ScanAreaProps) => JSX.Element);",
         "  maskClass?: string | null;",
         "  onScan?: (event: { codes: (DetectedBarcode)[] }) => void;",
+        "  paused?: boolean;",
+        "  onPaused?: (event: { codes: (DetectedBarcode)[] }) => void;",
         "  onError?: (event: { code: string; message: string }) => void;",
         "export type BarcodeFormat = \"aztec\" | \"code_128\" | \"code_39\" | \"code_93\" | \"codabar\" | \"data_matrix\" | \"ean_13\" | \"ean_8\" | \"itf\" | \"pdf417\" | \"qr_code\" | \"upc_a\" | \"upc_e\";",
         "export interface DetectedBarcode {",

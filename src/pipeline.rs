@@ -5,7 +5,16 @@
 //! the decoder has not read yet. One decoding thread reads the newest
 //! frame, so a slow decode costs frames, never latency. A code still in
 //! view is not told again ([`Seen`]); each start of the camera
-//! ([`Pipeline::reset`]) tells every code anew.
+//! ([`Pipeline::reset`]) and each pause ([`Pipeline::pause`]) tells every
+//! code anew.
+//!
+//! Each frame is also kept whole, in color ([`Picture`]), for a pause:
+//! the newest frame codes were read in, and the newest frame read since.
+//! A paused view holds the first if codes were read lately, the frame the
+//! app most likely paused for, else the second; the decoding thread hands
+//! its picture to the view to show ([`Report::Still`]), then reads it
+//! again, thoroughly, and tells all its codes, placed in it
+//! ([`Report::Held`]).
 
 use std::{
     collections::HashMap,
@@ -16,15 +25,21 @@ use std::{
 };
 
 use crate::{
-    decode::{Decoder, DecoderOptions, DetectedBarcode},
+    decode::{Decoder, DecoderOptions, DetectedBarcode, Effort},
     format::BarcodeFormat,
     geometry::{Fill, Region, Window},
-    image::LumaImage,
+    image::{LumaImage, Rotation},
+    picture::{Chroma, Picture},
 };
 
 /// How long a code must be out of view to be told again when it comes
 /// back.
 const GONE: Duration = Duration::from_secs(1);
+
+/// How long after codes were read a pause holds the frame they were read
+/// in, rather than the newest: longer than an app takes to pause for a
+/// code, short enough not to go far back.
+const LATELY: Duration = Duration::from_millis(500);
 
 /// What the scanner looks for, and where in its view.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,28 +59,134 @@ impl Default for Config {
     }
 }
 
+/// A frame whole, for a pause to hold.
+struct Shot {
+    picture: Picture,
+    /// The turn that stands the picture upright.
+    rotation: Rotation,
+    /// How the frame fills the view the codes are placed in.
+    fill: Fill,
+    /// The scan area, in fractions of the upright frame.
+    region: Region,
+}
+
 /// A frame waiting for the decoder: its window's pixels, upright.
 struct Frame {
     pixels: Vec<u8>,
     window: Window,
-    /// How the frame fills the view the codes are placed in.
-    fill: Fill,
+    shot: Shot,
     /// The start of the camera it was taken in.
     session: u64,
 }
 
+/// What the decoding thread does next.
+enum Job {
+    /// Reads a frame of the camera's.
+    Read(Frame),
+    /// Shows, then reads thoroughly, the frame a pause holds, if it holds
+    /// one.
+    Hold {
+        shot: Option<Shot>,
+        /// The pause's session.
+        pause: u64,
+    },
+}
+
+/// What the pipeline tells.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Report<'a> {
+    /// The codes that came into view.
+    Scan(Vec<DetectedBarcode>),
+    /// The picture of the frame pause `pause` holds, to show over the
+    /// view: `width` × `height` pixels as the camera stores them (they
+    /// stand upright turned as its frames do), four bytes of RGBA each.
+    Still {
+        pause: u64,
+        rgba: &'a [u8],
+        width: u32,
+        height: u32,
+    },
+    /// All the codes of the frame held, none perhaps, after its picture;
+    /// none when the pause holds no frame.
+    Held(Vec<DetectedBarcode>),
+}
+
+#[derive(Default)]
 struct State {
     config: Config,
     /// Changes with `config`: the decoder is made again.
     config_version: u64,
-    /// The newest frame, not read yet.
-    pending: Option<Frame>,
-    /// Buffers of frames read, for the next ones.
+    /// What the decoding thread does next.
+    pending: Option<Job>,
+    /// Buffers of windows read, for the next ones.
     spare: Vec<Vec<u8>>,
-    /// Changes with each start of the camera.
+    /// Pictures no longer kept, for the next frames.
+    spare_pictures: Vec<Picture>,
+    /// The newest frame codes were read in, and when.
+    last_read: Option<(Shot, Instant)>,
+    /// The newest frame read since `last_read`'s, without codes (or
+    /// offered while no format is read).
+    last: Option<Shot>,
+    /// Changes with each start of the camera, and each pause.
     session: u64,
+    /// The view holds a frame: frames offered are left.
+    paused: bool,
     /// The view went: no more frames, no more codes.
     stopped: bool,
+}
+
+impl State {
+    /// Keeps `shot`'s picture for a frame to come.
+    fn recycle(&mut self, shot: Shot) {
+        self.spare_pictures.push(shot.picture);
+    }
+
+    fn drop_pending(&mut self) {
+        match self.pending.take() {
+            Some(Job::Read(frame)) => {
+                self.spare.push(frame.pixels);
+                self.recycle(frame.shot);
+            }
+            Some(Job::Hold {
+                shot: Some(shot), ..
+            }) => self.recycle(shot),
+            Some(Job::Hold { shot: None, .. }) | None => {}
+        }
+    }
+
+    /// Forgets the frames kept for a pause.
+    fn forget_shots(&mut self) {
+        if let Some((shot, _)) = self.last_read.take() {
+            self.recycle(shot);
+        }
+        if let Some(shot) = self.last.take() {
+            self.recycle(shot);
+        }
+    }
+
+    /// `shot`, read at `now`, is the newest frame codes were read in.
+    fn read_in(&mut self, shot: Shot, now: Instant) {
+        self.forget_shots();
+        self.last_read = Some((shot, now));
+    }
+
+    /// `shot` is the newest frame, without codes.
+    fn newest(&mut self, shot: Shot) {
+        if let Some(old) = self.last.replace(shot) {
+            self.recycle(old);
+        }
+    }
+
+    /// The frame a pause at `now` holds, taken: the newest codes were read
+    /// in, if they were read lately, else the newest.
+    fn take_held(&mut self, now: Instant) -> Option<Shot> {
+        let lately = matches!(&self.last_read, Some((_, at)) if now.duration_since(*at) <= LATELY);
+        if lately || self.last.is_none() {
+            self.last_read.take().map(|(shot, _)| shot)
+        } else {
+            self.last.take()
+        }
+    }
 }
 
 struct Shared {
@@ -87,17 +208,11 @@ pub(crate) struct Pipeline {
 
 impl Pipeline {
     /// Starts the decoding thread, which calls `tell` with the codes that
-    /// came into view, placed in the view's points, on its own thread.
-    pub(crate) fn start(tell: impl Fn(Vec<DetectedBarcode>) + Send + 'static) -> Self {
+    /// came into view, and with the picture and codes of the frame a pause
+    /// holds, codes placed in the view's points, on its own thread.
+    pub(crate) fn start(tell: impl Fn(Report<'_>) + Send + 'static) -> Self {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State {
-                config: Config::default(),
-                config_version: 0,
-                pending: None,
-                spare: Vec::new(),
-                session: 0,
-                stopped: false,
-            }),
+            state: Mutex::new(State::default()),
             wake: Condvar::new(),
         });
         let decoding = shared.clone();
@@ -120,16 +235,42 @@ impl Pipeline {
             state.config = config;
             state.config_version += 1;
             // Cut to the old scan area.
-            state.pending = None;
+            if matches!(state.pending, Some(Job::Read(_))) {
+                state.drop_pending();
+            }
         }
     }
 
-    /// The camera started or stopped: a frame not read yet, and the codes
-    /// of one being read, are dropped, and every code is new again.
+    /// The camera started or stopped: a frame not read yet, the codes of
+    /// one being read and the frames kept for a pause are dropped, and
+    /// every code is new again.
     pub(crate) fn reset(&self) {
         let mut state = self.shared.state();
         state.session += 1;
-        state.pending = None;
+        state.drop_pending();
+        state.forget_shots();
+    }
+
+    /// The view holds a frame (`paused`), or goes on: while paused no
+    /// frame is read, the codes of one being read are dropped, and after
+    /// it every code is new again. Pausing holds a frame kept, if there is
+    /// one, and tells its picture, then its codes (none without a frame).
+    /// The pause's session, which its picture carries
+    /// ([`Report::Still`]).
+    pub(crate) fn pause(&self, paused: bool) -> u64 {
+        let mut state = self.shared.state();
+        if state.paused != paused {
+            state.paused = paused;
+            state.session += 1;
+            state.drop_pending();
+            if paused {
+                let shot = state.take_held(Instant::now());
+                let pause = state.session;
+                state.pending = Some(Job::Hold { shot, pause });
+                self.shared.wake.notify_one();
+            }
+        }
+        state.session
     }
 }
 
@@ -137,7 +278,7 @@ impl Drop for Pipeline {
     fn drop(&mut self) {
         let mut state = self.shared.state();
         state.stopped = true;
-        state.pending = None;
+        state.drop_pending();
         // The thread ends after the frame it reads, telling nothing.
         self.shared.wake.notify_all();
     }
@@ -149,115 +290,248 @@ impl Drop for Pipeline {
 pub(crate) struct Feeder(Weak<Shared>);
 
 impl Feeder {
-    /// Offers `image`, a frame shown filling a view of `view` points: its
-    /// scan area, upright, is what the decoder reads next. A view not laid
-    /// out yet reads nothing. False once the pipeline stopped.
-    pub(crate) fn offer(&self, image: &LumaImage<'_>, view: (f32, f32)) -> bool {
+    /// Offers `image`, a frame shown filling a view of `view` points, with
+    /// its `chroma`: its scan area, upright, is what the decoder reads
+    /// next, and the frame is kept whole for a pause. A view not laid out
+    /// yet takes nothing, nor a paused one. False once the pipeline
+    /// stopped.
+    pub(crate) fn offer(
+        &self,
+        image: &LumaImage<'_>,
+        chroma: Option<Chroma<'_>>,
+        view: (f32, f32),
+    ) -> bool {
         let Some(shared) = self.0.upgrade() else {
             return false;
-        };
-        let (scan_area, session, mut pixels) = {
-            let mut state = shared.state();
-            if state.stopped {
-                return false;
-            }
-            if state.config.formats.is_empty() {
-                return true;
-            }
-            let pixels = state.spare.pop().unwrap_or_default();
-            (state.config.scan_area, state.session, pixels)
         };
         let Some(fill) = Fill::new(image.upright_size(), view) else {
             return true;
         };
-        let Some(window) = Window::of(image, fill.region(scan_area)) else {
-            return true;
+        let (scan_area, reads, session, mut pixels, mut picture) = {
+            let mut state = shared.state();
+            if state.stopped {
+                return false;
+            }
+            if state.paused {
+                return true;
+            }
+            let pixels = state.spare.pop().unwrap_or_default();
+            let picture = state.spare_pictures.pop().unwrap_or_default();
+            let reads = !state.config.formats.is_empty();
+            (
+                state.config.scan_area,
+                reads,
+                state.session,
+                pixels,
+                picture,
+            )
         };
+        let region = fill.region(scan_area);
+        let window = Window::of(image, region).filter(|_| reads);
         // Copied unlocked: the decoder takes the frame before while this
-        // one is cut.
-        window.copy(image, &mut pixels);
+        // one is copied.
+        if let Some(window) = window {
+            window.copy(image, &mut pixels);
+        }
+        picture.copy(image, chroma);
+        let shot = Shot {
+            picture,
+            rotation: image.rotation(),
+            fill,
+            region,
+        };
         let mut state = shared.state();
         if state.stopped {
             return false;
         }
         if state.session != session || state.config.scan_area != scan_area {
             state.spare.push(pixels);
+            state.recycle(shot);
             return true;
         }
-        let frame = Frame {
-            pixels,
-            window,
-            fill,
-            session,
-        };
-        if let Some(unread) = state.pending.replace(frame) {
-            state.spare.push(unread.pixels);
+        match window {
+            Some(window) => {
+                state.drop_pending();
+                state.pending = Some(Job::Read(Frame {
+                    pixels,
+                    window,
+                    shot,
+                    session,
+                }));
+                shared.wake.notify_one();
+            }
+            // Nothing to read: kept as it is.
+            None => {
+                state.spare.push(pixels);
+                state.newest(shot);
+            }
         }
-        shared.wake.notify_one();
         true
     }
 }
 
-/// The decoding thread: the newest frame, again and again, until the
-/// pipeline stops.
-fn decode_frames(shared: &Shared, tell: impl Fn(Vec<DetectedBarcode>)) {
-    let mut decoder: Option<(u64, Decoder)> = None;
+/// The decoding thread: the newest frame, again and again, and the frame
+/// a pause holds, until the pipeline stops.
+fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
+    let mut decoder = Reader::default();
     let mut seen = Seen::default();
+    let mut rgba = Vec::new();
     loop {
-        let (mut frame, formats, version) = {
+        let (job, formats, version) = {
             let mut state = shared.state();
             loop {
                 if state.stopped {
                     return;
                 }
-                if let Some(frame) = state.pending.take() {
-                    break (frame, state.config.formats.clone(), state.config_version);
+                if let Some(job) = state.pending.take() {
+                    break (job, state.config.formats.clone(), state.config_version);
                 }
                 state = shared.wake.wait(state).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let reader = match &mut decoder {
-            Some((made_for, reader)) if *made_for == version => reader,
+        match job {
+            Job::Read(mut frame) => {
+                let codes = decoder.read(
+                    (version, Effort::Fast),
+                    formats,
+                    &mut frame.pixels,
+                    frame.window,
+                );
+                let now = Instant::now();
+                let read_in = !codes.is_empty();
+                let fresh = seen.fresh(frame.session, codes, now);
+                let fill = frame.shot.fill;
+                {
+                    let mut state = shared.state();
+                    state.spare.push(frame.pixels);
+                    if state.stopped {
+                        return;
+                    }
+                    // The camera stopped, started again or paused while this
+                    // frame was read.
+                    if state.session != frame.session {
+                        state.recycle(frame.shot);
+                        continue;
+                    }
+                    if read_in {
+                        state.read_in(frame.shot, now);
+                    } else {
+                        state.newest(frame.shot);
+                    }
+                }
+                if !fresh.is_empty() {
+                    tell(Report::Scan(placed(fresh, fill)));
+                }
+            }
+            Job::Hold { shot: None, pause } => {
+                if shared.holds(pause) {
+                    tell(Report::Held(Vec::new()));
+                }
+            }
+            Job::Hold {
+                shot: Some(shot),
+                pause,
+            } => {
+                shot.picture.to_rgba(&mut rgba);
+                if !shared.holds(pause) {
+                    shared.state().recycle(shot);
+                    continue;
+                }
+                tell(Report::Still {
+                    pause,
+                    rgba: &rgba,
+                    width: shot.picture.width(),
+                    height: shot.picture.height(),
+                });
+                // Read once, and the user waits on it: thoroughly.
+                let mut pixels = shared.state().spare.pop().unwrap_or_default();
+                let codes = shot
+                    .picture
+                    .luma()
+                    .map(|image| image.rotated(shot.rotation))
+                    .and_then(|image| {
+                        let window = Window::of(&image, shot.region)?;
+                        window.copy(&image, &mut pixels);
+                        Some(window)
+                    })
+                    .map_or_else(Vec::new, |window| {
+                        decoder.read((version, Effort::Thorough), formats, &mut pixels, window)
+                    });
+                let fill = shot.fill;
+                let current = {
+                    let mut state = shared.state();
+                    state.spare.push(pixels);
+                    if state.stopped {
+                        return;
+                    }
+                    // Still the newest, for a pause again before a frame
+                    // comes.
+                    if state.last.is_none() && state.last_read.is_none() {
+                        state.last = Some(shot);
+                    } else {
+                        state.recycle(shot);
+                    }
+                    state.session == pause
+                };
+                if current {
+                    tell(Report::Held(placed(codes, fill)));
+                }
+            }
+        }
+    }
+}
+
+impl Shared {
+    /// Whether pause `pause` holds the view still.
+    fn holds(&self, pause: u64) -> bool {
+        let state = self.state();
+        !state.stopped && state.session == pause
+    }
+}
+
+/// `codes` placed in the view `fill` fills.
+fn placed(codes: Vec<DetectedBarcode>, fill: Fill) -> Vec<DetectedBarcode> {
+    codes
+        .into_iter()
+        .map(|code| code.placed(|point| fill.to_view(point)))
+        .collect()
+}
+
+/// The decoding thread's decoder, made again when the formats or the
+/// effort change.
+#[derive(Default)]
+struct Reader(Option<((u64, Effort), Decoder)>);
+
+impl Reader {
+    /// The codes in `pixels`, `window`'s copy, read with `made` (the
+    /// config's version and the effort) for `formats`.
+    fn read(
+        &mut self,
+        made: (u64, Effort),
+        formats: Vec<BarcodeFormat>,
+        pixels: &mut [u8],
+        window: Window,
+    ) -> Vec<DetectedBarcode> {
+        let decoder = match &mut self.0 {
+            Some((made_with, decoder)) if *made_with == made => decoder,
             _ => {
                 let options = DecoderOptions {
                     formats,
+                    effort: made.1,
                     ..DecoderOptions::default()
                 };
-                &mut decoder.insert((version, Decoder::new(options))).1
+                &mut self.0.insert((made, Decoder::new(options))).1
             }
         };
         // The reader is a port of Java's and may panic on a frame it did
         // not expect: that frame is lost, and a new reader reads the next.
-        let codes = match panic::catch_unwind(AssertUnwindSafe(|| {
-            reader.decode_window(&mut frame.pixels, frame.window)
-        })) {
+        match panic::catch_unwind(AssertUnwindSafe(|| decoder.decode_window(pixels, window))) {
             Ok(codes) => codes,
             Err(_) => {
                 log::error!("nsh-scanner: the decoder panicked on a frame; it starts over");
-                decoder = None;
+                self.0 = None;
                 Vec::new()
             }
-        };
-        let fresh = seen.fresh(frame.session, codes, Instant::now());
-        {
-            let mut state = shared.state();
-            state.spare.push(frame.pixels);
-            if state.stopped {
-                return;
-            }
-            // The camera stopped or started again while this frame was read.
-            if state.session != frame.session {
-                continue;
-            }
-        }
-        if !fresh.is_empty() {
-            let fill = frame.fill;
-            tell(
-                fresh
-                    .into_iter()
-                    .map(|code| code.placed(|point| fill.to_view(point)))
-                    .collect(),
-            );
         }
     }
 }
@@ -357,6 +631,33 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(5)).ok()
     }
 
+    /// A report, owned, to send across threads.
+    #[derive(Debug, PartialEq)]
+    enum Told {
+        Scan(Vec<DetectedBarcode>),
+        /// The size of the picture held, and whether any of it is dark.
+        Still((u32, u32), bool),
+        Held(Vec<DetectedBarcode>),
+    }
+
+    impl Told {
+        fn of(report: Report<'_>) -> Self {
+            match report {
+                Report::Scan(codes) => Self::Scan(codes),
+                Report::Still {
+                    rgba,
+                    width,
+                    height,
+                    ..
+                } => Self::Still(
+                    (width, height),
+                    rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[0] < 128),
+                ),
+                Report::Held(codes) => Self::Held(codes),
+            }
+        }
+    }
+
     #[test]
     fn frames_tell_the_codes_that_came_into_view_placed_in_the_view() {
         let (photo, text) = photo();
@@ -365,10 +666,14 @@ mod tests {
         assert_eq!(alone.len(), 1);
 
         let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |codes| tx.send(codes).unwrap());
+        let pipeline = Pipeline::start(move |report| {
+            if let Report::Scan(codes) = report {
+                tx.send(codes).unwrap();
+            }
+        });
         let feeder = pipeline.feeder();
         // A view half the frame's size: points are half its pixels.
-        assert!(feeder.offer(&image, (120.0, 120.0)));
+        assert!(feeder.offer(&image, None, (120.0, 120.0)));
         let codes = told(&rx).unwrap();
         assert_eq!(values(&codes), [text.as_str()]);
         let halved: Vec<Point> = alone[0]
@@ -379,10 +684,10 @@ mod tests {
         assert_eq!(codes[0].points, halved);
 
         // Still in view: not told again, until the camera starts again.
-        assert!(feeder.offer(&image, (120.0, 120.0)));
+        assert!(feeder.offer(&image, None, (120.0, 120.0)));
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
         pipeline.reset();
-        assert!(feeder.offer(&image, (120.0, 120.0)));
+        assert!(feeder.offer(&image, None, (120.0, 120.0)));
         assert_eq!(values(&told(&rx).unwrap()), [text.as_str()]);
 
         // A scan area beside the code reads nothing.
@@ -391,11 +696,84 @@ mod tests {
             scan_area: Region::new(0.0, 0.0, 0.1, 0.1),
             ..Config::default()
         });
-        assert!(feeder.offer(&image, (120.0, 120.0)));
+        assert!(feeder.offer(&image, None, (120.0, 120.0)));
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
 
         // Once stopped, offers are refused.
         drop(pipeline);
-        assert!(!feeder.offer(&image, (120.0, 120.0)));
+        assert!(!feeder.offer(&image, None, (120.0, 120.0)));
+    }
+
+    /// A pause holds the frame the code was read in: its picture is told,
+    /// then all its codes, the one told already too, placed as the scan
+    /// placed it. While paused no frame is read; after it the code in view
+    /// is new, so an app that paused for it hears it again.
+    #[test]
+    fn a_pause_shows_and_tells_the_frame_a_code_was_read_in() {
+        let (photo, text) = photo();
+        let image = LumaImage::new(photo.as_raw(), 240, 240).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap());
+        let feeder = pipeline.feeder();
+        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(feeder.offer(&image, None, (240.0, 240.0)));
+        let Told::Scan(scanned) = next() else {
+            panic!("a scan first");
+        };
+        assert_eq!(values(&scanned), [text.as_str()]);
+
+        pipeline.pause(true);
+        assert_eq!(next(), Told::Still((240, 240), true));
+        assert_eq!(next(), Told::Held(scanned.clone()));
+        assert!(feeder.offer(&image, None, (240.0, 240.0)));
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+
+        pipeline.pause(false);
+        assert!(feeder.offer(&image, None, (240.0, 240.0)));
+        assert_eq!(next(), Told::Scan(scanned));
+
+        // Nothing kept since the camera started again: no frame to hold,
+        // and no codes.
+        pipeline.reset();
+        pipeline.pause(true);
+        assert_eq!(next(), Told::Held(vec![]));
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+    }
+
+    /// A shot told apart by its picture's width.
+    fn shot(width: u32) -> Shot {
+        let pixels = vec![0; width as usize];
+        let mut picture = Picture::default();
+        picture.copy(&LumaImage::new(&pixels, width, 1).unwrap(), None);
+        Shot {
+            picture,
+            rotation: Rotation::Upright,
+            fill: Fill::new((width, 1), (1.0, 1.0)).unwrap(),
+            region: Region::WHOLE,
+        }
+    }
+
+    /// The frame codes were read in is held over a newer one without them
+    /// while it is recent, the newer after; a frame is held only once.
+    #[test]
+    fn a_pause_holds_the_frame_codes_were_read_in_lately_else_the_newest() {
+        let read = Instant::now();
+        let held = |state: &mut State, after: Duration| {
+            state
+                .take_held(read + after)
+                .map(|shot| shot.picture.width())
+        };
+        let mut state = State::default();
+        state.read_in(shot(1), read);
+        state.newest(shot(2));
+        assert_eq!(held(&mut state, LATELY), Some(1));
+        assert_eq!(held(&mut state, LATELY), Some(2));
+        assert_eq!(held(&mut state, LATELY), None);
+
+        state.read_in(shot(1), read);
+        state.newest(shot(2));
+        assert_eq!(held(&mut state, LATELY * 2), Some(2));
+        // Read long ago, and nothing newer: still the newest frame.
+        assert_eq!(held(&mut state, LATELY * 2), Some(1));
     }
 }

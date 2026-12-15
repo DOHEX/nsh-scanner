@@ -92,7 +92,7 @@ class=$(sed -n 's/^const CLASS: &str = "\(.*\)";$/\1/p' "$rust")
 ' | sort >"$out/java-natives"
 awk '
     match($0, /name: "[^"]*"\.into\(\)/) { name = substr($0, RSTART + 7, RLENGTH - 15); next }
-    name != "" && match($0, /sig: "[^"]*"\.into\(\)/) { print name, substr($0, RSTART + 6, RLENGTH - 14); name = "" }
+    name != "" && match($0, /sig: "[^"]*"/) { print name, substr($0, RSTART + 6, RLENGTH - 7); name = "" }
 ' "$rust" | sort >"$out/rust-natives"
 if ! diff "$out/java-natives" "$out/rust-natives" >"$out/natives.diff"; then
     sed -e 's/^< /  Java only: /' -e 's/^> /  Rust only: /' -e '/^[0-9]/d' -e '/^---/d' "$out/natives.diff" >&2

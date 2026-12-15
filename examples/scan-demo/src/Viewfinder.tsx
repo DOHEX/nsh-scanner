@@ -2,7 +2,7 @@ import { cleanup, createMotion, safeArea, signal, Text, View } from "nsh";
 import { Haptics } from "nsh/mobile";
 import { type DetectedBarcode, ScanArea, ScannerView } from "nsh-scanner";
 import { ResultSheet } from "./ResultSheet";
-import { codeKey, highlightBox, scanFormats, withCodes } from "./scan";
+import { codeKey, highlightBox, scanFormats } from "./scan";
 import { Button, duration, Icon, motion } from "./ui";
 
 /** How long the highlights of a code just read show before the result sheet opens (ms). */
@@ -16,23 +16,27 @@ const problems: Record<CameraProblem, { title: string; description: string }> = 
 };
 
 /**
- * The live camera with its scan frame. Reading a code highlights it, then opens the result sheet and
- * stops the camera until the sheet closes. The camera's failures show over it; the ones only the screen
- * can answer (access refused, no camera) go to `onDenied` and `onUnavailable`.
+ * The live camera with its scan frame. Reading a code holds the camera's frame until the result sheet closes,
+ * highlights the codes in the held frame, then opens the sheet with them. The camera's failures show over it; the
+ * ones only the screen can answer (access refused, no camera) go to `onDenied` and `onUnavailable`.
  */
 export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => void }) {
   const cameraOn = signal(true);
   const problem = signal<CameraProblem | null>(null);
   const sheetOpen = signal(false);
+  /** The camera holds the frame a code was read in, from the read until the sheet closes. */
+  const held = signal(false);
+  /** The codes read, for the sheet when the held frame shows none (they moved out of the frame). */
+  let read: DetectedBarcode[] = [];
   const hits = signal<DetectedBarcode[]>([]);
   const results = signal<DetectedBarcode[]>([]);
   const hitsLayer = createMotion();
   let reveal: number | undefined;
   cleanup(() => clearTimeout(reveal));
 
-  const showResults = async () => {
+  const showResults = async (codes: DetectedBarcode[]) => {
     reveal = undefined;
-    results.set(hits());
+    results.set(codes);
     sheetOpen.set(true);
     await hitsLayer.play(motion.leave());
     hits.set([]);
@@ -40,11 +44,22 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   };
 
   const onScan = (event: { codes: DetectedBarcode[] }) => {
-    if (sheetOpen()) return;
-    hits.update((known) => withCodes(known, event.codes));
-    if (reveal !== undefined) return;
+    if (held()) return;
+    read = event.codes;
+    held.set(true);
     Haptics.notification("success");
-    reveal = setTimeout(showResults, HIGHLIGHT_HOLD);
+  };
+
+  // Highlighted where the held frame shows them. A held frame showing none gets no highlight (the codes read may
+  // have moved anywhere since): the sheet opens at once.
+  const onPaused = (event: { codes: DetectedBarcode[] }) => {
+    if (!held() || sheetOpen()) return;
+    if (event.codes.length === 0) {
+      void showResults(read);
+      return;
+    }
+    hits.set(event.codes);
+    reveal = setTimeout(() => void showResults(event.codes), HIGHLIGHT_HOLD);
   };
 
   const onError = (event: { code: string }) => {
@@ -56,6 +71,7 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   // The camera starts again when `active` goes from false to true.
   const retry = () => {
     problem.set(null);
+    held.set(false);
     cameraOn.set(false);
     setTimeout(() => cameraOn.set(true), duration.instant);
   };
@@ -65,10 +81,12 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
       {/* The frame is centered in what the system's insets leave, with room for the hint above and below it. */}
       <ScannerView
         class="absolute inset-0 items-center justify-center pb-[calc(env(safe-area-inset-bottom)+56px)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[calc(env(safe-area-inset-top)+56px)]"
-        active={cameraOn() && !sheetOpen()}
+        active={cameraOn()}
+        paused={held()}
         formats={scanFormats}
         accessibilityLabel="Camera viewfinder"
         onScan={onScan}
+        onPaused={onPaused}
         onError={onError}
       >
         <Reticle />
@@ -82,7 +100,10 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
       <ResultSheet
         open={sheetOpen()}
         codes={results()}
-        onClose={() => sheetOpen.set(false)}
+        onClose={() => {
+          sheetOpen.set(false);
+          held.set(false);
+        }}
       />
     </View>
   );

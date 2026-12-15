@@ -1,6 +1,6 @@
 //! What crosses between a [`ScannerView`](crate::ScannerView)'s element and
 //! its native component, as JSON: the props the element sends (`running`,
-//! `formats`, `scanArea`) and the events the component emits (`scan` with
+//! `paused`, `formats`, `scanArea`) and the events the component emits (`scan` with
 //! its codes, `error` with a code and a message).
 
 use nsh_core::JsonValue;

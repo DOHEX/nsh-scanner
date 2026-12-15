@@ -3,6 +3,7 @@ package nsh.scanner;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.ImageFormat;
 import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
@@ -25,6 +26,8 @@ import android.view.Display;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.function.BiConsumer;
@@ -34,13 +37,15 @@ import org.json.JSONObject;
 /**
  * The camera of one scanner view, made for its element by the crate's Rust ({@code src/android.rs}): the back
  * camera's preview, through Camera2, in a {@link TextureView} it fills as a viewfinder does (scaled to cover the
- * view, cut at the sides it overflows), and the luminance plane of each frame handed to Rust ({@link #frame}) with
- * the turn that stands it upright on the display and the view's size.
+ * view, cut at the sides it overflows), and the planes of each frame handed to Rust ({@link #frame}) with the turn
+ * that stands it upright on the display and the view's size.
  *
  * <p>The UI thread runs the view's callbacks and decides whether the camera is open ({@link #update}): while the
  * element runs it, the view shows, and the app may use the camera. The camera's own thread opens and closes it and
  * receives its frames; a camera that opens for a decision taken back since is closed at once. An error closes the
- * camera, tells the element, and keeps it closed until the element runs it again.
+ * camera, tells the element, and keeps it closed until the element runs it again. A paused camera stays open with
+ * its repeating request stopped ({@link #setPaused}), and the frame Rust holds shows over the preview ({@link
+ * #showHeld}) until the preview's first frame after it, the background between included.
  */
 public final class ScannerCamera
         implements TextureView.SurfaceTextureListener, DisplayManager.DisplayListener, View.OnAttachStateChangeListener {
@@ -51,17 +56,22 @@ public final class ScannerCamera
     private static final int MAX_PREVIEW = 1920;
 
     /**
-     * Hands Rust the luminance plane of a frame, {@code width} × {@code height} pixels in rows {@code rowStride}
-     * bytes apart, which must turn {@code rotation} degrees clockwise to stand upright on the display, shown in a
-     * view {@code viewWidth} × {@code viewHeight} dp large. Registered by {@code src/android.rs}; Rust is done with
-     * the buffer when it returns.
+     * Hands Rust the planes of a frame {@code width} × {@code height} pixels large, which must turn {@code rotation}
+     * degrees clockwise to stand upright on the display, shown in a view {@code viewWidth} × {@code viewHeight} dp
+     * large: its luminance in rows {@code rowStride} bytes apart, and its chroma, one sample of {@code u} and one of
+     * {@code v} for each 2 × 2 pixels, {@code chromaPixelStride} bytes apart in rows {@code chromaRowStride} apart.
+     * Registered by {@code src/android.rs}; Rust is done with the buffers when it returns.
      */
     static native void frame(
             long handle,
             ByteBuffer luma,
+            ByteBuffer u,
+            ByteBuffer v,
             int width,
             int height,
             int rowStride,
+            int chromaRowStride,
+            int chromaPixelStride,
             int rotation,
             float viewWidth,
             float viewHeight);
@@ -69,7 +79,10 @@ public final class ScannerCamera
     private final Context context;
     private final BiConsumer<String, String> listener;
     private final long handle;
+    /** The preview, and over it the frame held. */
+    private final FrameLayout root;
     private final TextureView view;
+    private final ImageView still;
     private final float density;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final HandlerThread thread = new HandlerThread("nsh-scanner-camera");
@@ -83,9 +96,20 @@ public final class ScannerCamera
     private SurfaceTexture texture;
     /** Whether the camera's thread was last told to open the camera. */
     private boolean open;
+    /** The element holds a frame. */
+    private boolean held;
+    /** Rust's number of the element's pause: a frame of an earlier one is not shown. */
+    private long pause;
+    /** The frame held, as the camera stores it; drawn by {@link #still}. */
+    private Bitmap picture;
 
     // The camera thread's.
     private CameraDevice device;
+    /** The open camera's session and its preview request, once configured. */
+    private CameraCaptureSession session;
+    private CaptureRequest preview;
+    /** The view holds a frame: no repeating request. */
+    private boolean paused;
     private ImageReader reader;
     private Surface previewSurface;
     /** Changes with each open and close: callbacks of an earlier one close what they get. */
@@ -107,17 +131,24 @@ public final class ScannerCamera
         this.handle = handle;
         density = context.getResources().getDisplayMetrics().density;
         view = new TextureView(context);
-        // The element is the accessible one: it carries the app's label.
-        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         view.setSurfaceTextureListener(this);
         view.addOnAttachStateChangeListener(this);
+        still = new ImageView(context);
+        // The frame held, drawn as the preview shows the camera's frames (placeStill).
+        still.setScaleType(ImageView.ScaleType.MATRIX);
+        still.setVisibility(View.GONE);
+        root = new FrameLayout(context);
+        // The element is the accessible one: it carries the app's label.
+        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        root.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(still, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         thread.start();
         cameraThread = new Handler(thread.getLooper());
     }
 
     /** The view that fills the element. */
     public View view() {
-        return view;
+        return root;
     }
 
     /** The element runs the camera, or stops it. UI thread. */
@@ -125,6 +156,39 @@ public final class ScannerCamera
         if (on && !running) failed = false;
         running = on;
         update();
+    }
+
+    /**
+     * The element holds a frame, pause {@code pause} of Rust's ({@link #showHeld} shows it), or goes on: the frame
+     * held shows until the preview's first frame, at once gone if the camera is not open. UI thread.
+     */
+    public void setPaused(boolean on, long pause) {
+        held = on;
+        this.pause = pause;
+        if (!on && !open) hideStill();
+        cameraThread.post(() -> {
+            paused = on;
+            repeat();
+        });
+    }
+
+    /**
+     * Shows over the preview the frame pause {@code pause} holds: {@code width} × {@code height} pixels as the camera
+     * stores them, four bytes of RGBA each, copied before this returns. Nothing once that pause ended. Rust's
+     * decoding thread.
+     */
+    public void showHeld(long pause, ByteBuffer rgba, int width, int height) {
+        Bitmap frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        // Drawn pixel for pixel, whatever the display's density.
+        frame.setDensity(Bitmap.DENSITY_NONE);
+        frame.copyPixelsFromBuffer(rgba);
+        main.post(() -> {
+            if (!held || pause != this.pause) return;
+            picture = frame;
+            still.setImageBitmap(frame);
+            placeStill();
+            still.setVisibility(View.VISIBLE);
+        });
     }
 
     /** The user answered the camera's permission prompt. Any thread. */
@@ -152,6 +216,34 @@ public final class ScannerCamera
         } else {
             cameraThread.post(this::closeCamera);
         }
+    }
+
+    /**
+     * Draws the frame held as the preview draws the camera's frames: turned upright on the display as it is now,
+     * scaled to cover the view, centered. UI thread.
+     */
+    private void placeStill() {
+        float width = view.getWidth();
+        float height = view.getHeight();
+        if (picture == null || width == 0 || height == 0) return;
+        int turn = rotation();
+        boolean sideways = turn % 180 != 0;
+        float frameWidth = picture.getWidth();
+        float frameHeight = picture.getHeight();
+        float scale = Math.max(width / (sideways ? frameHeight : frameWidth), height / (sideways ? frameWidth : frameHeight));
+        Matrix matrix = new Matrix();
+        matrix.setTranslate(-frameWidth / 2f, -frameHeight / 2f);
+        matrix.postRotate(turn);
+        matrix.postScale(scale, scale);
+        matrix.postTranslate(width / 2f, height / 2f);
+        still.setImageMatrix(matrix);
+    }
+
+    private void hideStill() {
+        if (still.getVisibility() != View.VISIBLE) return;
+        still.setVisibility(View.GONE);
+        still.setImageDrawable(null);
+        picture = null;
     }
 
     private boolean granted() {
@@ -183,7 +275,10 @@ public final class ScannerCamera
     }
 
     @Override
-    public void onSurfaceTextureUpdated(SurfaceTexture surface) {}
+    public void onSurfaceTextureUpdated(SurfaceTexture surface) {
+        // The camera runs again: the preview shows. (Frames in flight while held land under the frame held.)
+        if (!held) hideStill();
+    }
 
     @Override
     public void onViewAttachedToWindow(View v) {
@@ -238,11 +333,12 @@ public final class ScannerCamera
     }
 
     /**
-     * Fills the view with the preview, upright on the display. The view shows the camera's buffer upright in the
-     * device's natural orientation, stretched over the view; this undoes the stretch, turns the picture back by the
-     * display's rotation and scales it to cover the view, centered. UI thread.
+     * Fills the view with the preview, upright on the display, and the frame held as well. The view shows the
+     * camera's buffer upright in the device's natural orientation, stretched over the view; this undoes the stretch,
+     * turns the picture back by the display's rotation and scales it to cover the view, centered. UI thread.
      */
     private void transform() {
+        placeStill();
         Size preview = previewSize;
         float width = view.getWidth();
         float height = view.getHeight();
@@ -346,12 +442,17 @@ public final class ScannerCamera
                                 request.addTarget(reader.getSurface());
                                 request.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
                                 request.set(CaptureRequest.CONTROL_AF_MODE, focus);
-                                session.setRepeatingRequest(request.build(), null, cameraThread);
+                                ScannerCamera.this.session = session;
+                                preview = request.build();
                             } catch (CameraAccessException e) {
                                 fail(accessErrorCode(e.getReason()), String.valueOf(e.getMessage()));
+                                return;
                             } catch (RuntimeException e) {
                                 fail("EIO", String.valueOf(e));
+                                return;
                             }
+                            // Opened paused (back from the background): nothing runs, the frame held shows.
+                            if (!paused) repeat();
                         }
 
                         @Override
@@ -367,9 +468,33 @@ public final class ScannerCamera
         }
     }
 
+    /** Runs the preview request, or stops it while paused. Camera thread. */
+    private void repeat() {
+        if (session == null) return;
+        try {
+            if (paused) {
+                session.stopRepeating();
+            } else {
+                session.setRepeatingRequest(preview, null, cameraThread);
+            }
+        } catch (CameraAccessException e) {
+            fail(accessErrorCode(e.getReason()), String.valueOf(e.getMessage()));
+        } catch (RuntimeException e) {
+            fail("EIO", String.valueOf(e));
+        }
+    }
+
+    /** How far the camera's frames turn clockwise to stand upright on the display. */
+    private int rotation() {
+        return (sensorOrientation - displayRotation + 360) % 360;
+    }
+
     /** Closes what is open; callbacks of the camera being opened close it when they come. */
     private void closeCamera() {
         opening++;
+        // Closed with the device.
+        session = null;
+        preview = null;
         if (device != null) {
             device.close();
             device = null;
@@ -406,15 +531,20 @@ public final class ScannerCamera
         Image image = frames.acquireLatestImage();
         if (image == null) return;
         try {
-            Image.Plane luma = image.getPlanes()[0];
-            int rotation = (sensorOrientation - displayRotation + 360) % 360;
+            // The captures in flight after a stop: Rust holds a frame read before.
+            if (paused) return;
+            Image.Plane[] planes = image.getPlanes();
             frame(
                     handle,
-                    luma.getBuffer(),
+                    planes[0].getBuffer(),
+                    planes[1].getBuffer(),
+                    planes[2].getBuffer(),
                     image.getWidth(),
                     image.getHeight(),
-                    luma.getRowStride(),
-                    rotation,
+                    planes[0].getRowStride(),
+                    planes[1].getRowStride(),
+                    planes[1].getPixelStride(),
+                    rotation(),
                     viewWidth,
                     viewHeight);
         } catch (LinkageError e) {

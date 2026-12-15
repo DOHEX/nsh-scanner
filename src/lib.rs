@@ -47,6 +47,8 @@ mod format;
 mod geometry;
 mod image;
 mod module;
+#[cfg(any(target_os = "android", test))]
+mod picture;
 // The camera's frames to codes: on the platforms whose ScannerView runs a
 // camera, and in the tests.
 #[cfg(any(target_os = "android", test))]
