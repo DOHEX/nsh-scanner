@@ -50,16 +50,23 @@ narrower in), with its children over it.
 | Prop | Default | |
 |---|---|---|
 | `active` | `true` | Whether the camera runs. It also stops in the background and runs again when the app comes back. |
-| `paused` | `false` | Holds a frame and reads nothing more: the newest frame codes were read in, if that was in the last half second, else the newest frame, shown as the scanner read it (a little softer than the live preview). The camera stays open, so it goes on at once. |
+| `paused` | `false` | Holds a frame and reads nothing more: the newest frame codes were read in, if that was in the last half second, else the newest frame, shown as the scanner read it (a little softer than the live preview). The camera stays open, so it goes on at once; then every code in view is new. |
 | `formats` | `["qr_code"]` | The formats read. Each one costs time on every frame. |
 | `accessibilityLabel` | | What screen readers say of the camera. |
 | `children` | | The app's views over the camera. A `ScanArea` among them is the part read. |
 
 | Event | Data | |
 |---|---|---|
-| `onScan` | `{ codes }` | Codes came into view. A code staying in view is reported once; out of view for a second, or after the camera started again, it is new. |
-| `onPaused` | `{ codes }` | The view holds a frame: every code in it, none perhaps, placed where the held frame shows them. Once for each pause. |
+| `onScan` | `{ codes }` | Codes came into view. A code staying in view is reported once; out of view for a moment, after the camera started again or after a pause, it is new. |
+| `onPaused` | `{ codes }` | The view holds a frame: every code in it, none perhaps, placed where the held frame shows them. Once for each pause, whether the camera stops or runs meanwhile. |
 | `onError` | `{ code, message }` | The camera did not start, or stopped. Branch on `code`; `message` is for people and may change. |
+
+`paused` is what the view shows, `active` whether the camera runs; set them apart, in either order. A pause while
+the camera is stopped (not `active`, or the app in the background) holds the camera's last frame; only before its
+first frame is there none, and `onPaused` tells no codes. While paused the camera stops and runs again as `active`
+and the background say, under the frame held, which shows until the pause ends. So an app may close the camera
+while a result shows over the held frame: `paused={true} active={false}`. Going on while the camera is stopped
+takes the frame away.
 
 Error codes: `EACCES` (the user refused the camera; only the system settings change that), `EBUSY` (another app has
 the camera), `EIO` (the camera failed), `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` (no camera to scan with here). Later
@@ -112,6 +119,7 @@ These are the current limits, not promises: later releases may read more.
 - Each frame reads at most one linear code (EAN, UPC, Code 128 and the like) and four 2D codes (QR, Aztec,
   Data Matrix, PDF417).
 - A code of the same format and text in view twice is reported once.
+- A code is new again after a second out of view.
 - Frames are analyzed at up to 1280 pixels on their longer side.
 
 ## Recipes

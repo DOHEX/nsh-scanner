@@ -21,6 +21,12 @@ Flutter's `mobile_scanner` (`returnImage`) also show the decoded frame itself.
 Back from the background while paused, the view shows the frame it held, not a new picture of the camera, and
 `onPaused` is not told again.
 
+`paused` is what the view shows and `active` whether the camera runs; the two are set apart, in either order. The
+frames kept for a pause outlast a stop of the camera, so a pause while it is stopped holds its last frame, and an
+app setting both in one update holds the frame whichever the view applies first. A pause numbers itself apart from
+the camera's starts and stops: one the camera stops or starts right after still shows its frame and tells its
+codes, once. Only a view that never had a frame holds none and tells no codes.
+
 ## Considered Options
 
 - Holding the preview's last frame and reading it: the preview's resolution, but the frame is often not one with
@@ -31,3 +37,7 @@ Back from the background while paused, the view shows the frame it held, not a n
   the library decide when to pause, which is the app's choice.
 - Reopening the camera after the background and holding once exposure and focus settle: shows a picture the user
   never saw.
+- One prop, `camera: "running" | "held" | "off"`, instead of `active` and `paused`: no combination to define, but
+  no way to hold a frame with the camera closed, which an app showing a result over the held frame may want.
+- Dropping the frames kept when the camera stops, so a pause while it is stopped holds none: the outcome of
+  setting both props at once would hang on the order the view applies them.

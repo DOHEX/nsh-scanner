@@ -11,7 +11,8 @@ use nsh_core::{
 use crate::{decode::DetectedBarcode, format::BarcodeFormat, geometry::Region, wire};
 
 /// The native component of [`ScannerView`], which this crate registers on
-/// Android.
+/// Android: for tests of the crate's own, not a part of its API.
+#[doc(hidden)]
 pub const VIEW_COMPONENT: &str = "nsh-scanner/view";
 
 /// The props of [`ScannerView`].
@@ -19,6 +20,7 @@ pub const VIEW_COMPONENT: &str = "nsh-scanner/view";
 pub struct ScannerViewProps {
     /// Whether the camera runs (default true). It also stops while the
     /// app is in the background, and runs again when the app comes back.
+    /// A paused view holds its frame meanwhile (`paused`).
     #[prop(default = true)]
     pub active: Prop<bool>,
     /// Whether the view holds a frame, reading nothing more (default
@@ -29,8 +31,16 @@ pub struct ScannerViewProps {
     /// read it: a little softer than the live preview. `onPaused` then
     /// tells the codes in it. The camera stays open, so it goes on at
     /// once; then every code in view is reported again, the ones the app
-    /// paused for too. Back from the background still paused, it shows the
-    /// frame it held, and `onPaused` is not told again.
+    /// paused for too.
+    ///
+    /// `paused` is what the view shows, `active` whether the camera runs:
+    /// the app sets them apart, in either order. A pause while the camera
+    /// is stopped (not `active`, or the app in the background) holds the
+    /// camera's last frame; only before the camera's first frame is there
+    /// none to hold. While paused, the camera stops and runs again as
+    /// `active` and the app's background say, under the frame held: it
+    /// shows until the pause ends, and `onPaused` is told once all the
+    /// same. Going on while the camera is stopped takes the frame away.
     #[prop(default = false)]
     pub paused: Prop<bool>,
     /// The formats read (default `["qr_code"]`). Each one costs time on
@@ -135,17 +145,18 @@ fn region_in(view: &Measurement, area: &Measurement) -> Region {
 pub enum ScannerViewEvent {
     /// Codes came into view: those read in a frame that were not in view
     /// the moment before. A code staying in view is reported once; out of
-    /// view for a second, or after the camera started again, it is new.
-    /// Each is placed in the view's points.
+    /// view for a moment, after the camera started again or after a pause,
+    /// it is new. Each is placed in the view's points.
     Scan {
         /// The codes, each with its text, format and place in the view.
         codes: Vec<DetectedBarcode>,
     },
     /// The view holds a frame (`paused`): all the codes in it, none
     /// perhaps, placed where the held frame shows them; none when the view
-    /// had no frame to hold. Told once for each pause. The frame may be a
-    /// little later than the one `onScan` told of, the codes moved since:
-    /// draw over the held frame from these.
+    /// had no frame to hold. Told once for each pause, whether the camera
+    /// stops or runs meanwhile. The frame may be a little later than the
+    /// one `onScan` told of, the codes moved since: draw over the held
+    /// frame from these.
     Paused {
         /// The codes, each with its text, format and place in the view.
         codes: Vec<DetectedBarcode>,
@@ -177,9 +188,16 @@ pub(crate) fn scans_here() -> bool {
 /// camera itself: the scan frame, its mask and the highlights are the
 /// app's, placed in the view's points as codes are.
 ///
-/// Each frame it reads at most one linear code (EAN, UPC, Code 128 and
-/// the like) and four 2D codes (QR, Aztec, Data Matrix, PDF417); a code of
-/// the same format and text in view twice is reported once.
+/// It reports a code once while it stays in view, and again once it was
+/// out of view for a moment, the camera started again or a pause ended.
+/// These are its limits for now, not promises: later releases may read
+/// more.
+///
+/// - Each frame reads at most one linear code (EAN, UPC, Code 128 and the
+///   like) and four 2D codes (QR, Aztec, Data Matrix, PDF417).
+/// - A code of the same format and text in view twice is reported once.
+/// - A code is new again after a second out of view.
+/// - Frames are analyzed at up to 1280 pixels on their longer side.
 ///
 /// The camera runs while `active` and the app is in the foreground; the
 /// system asks the user for it the first time. Where there is no camera to

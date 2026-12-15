@@ -571,9 +571,11 @@ pub(crate) fn access() -> CameraAccess {
     }
     match permissions::state(CAMERA) {
         Ok(state) => access_of(state),
+        // There is a camera: the app may still ask for it, and asking
+        // tells what the user allows.
         Err(error) => {
             log::error!("nsh-scanner: the camera's permission was not read: {error}");
-            CameraAccess::Unavailable
+            CameraAccess::NotDetermined
         }
     }
 }

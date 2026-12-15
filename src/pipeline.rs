@@ -4,17 +4,18 @@
 //! the scan area and stood upright as it is copied, and replaces a frame
 //! the decoder has not read yet. One decoding thread reads the newest
 //! frame, so a slow decode costs frames, never latency. A code still in
-//! view is not told again ([`Seen`]); each start of the camera
+//! view is not told again ([`Seen`]); each start and stop of the camera
 //! ([`Pipeline::reset`]) and each pause ([`Pipeline::pause`]) tells every
 //! code anew.
 //!
 //! Each frame is also kept whole, in color ([`Picture`]), for a pause:
-//! the newest frame codes were read in, and the newest frame read since.
-//! A paused view holds the first if codes were read lately, the frame the
-//! app most likely paused for, else the second; the decoding thread hands
-//! its picture to the view to show ([`Report::Still`]), then reads it
-//! again, thoroughly, and tells all its codes, placed in it
-//! ([`Report::Held`]).
+//! the newest frame codes were read in, and the newest frame read since,
+//! kept while the camera is stopped too. A paused view holds the first if
+//! codes were read lately, the frame the app most likely paused for, else
+//! the second; the decoding thread hands its picture to the view to show
+//! ([`Report::Still`]), then reads it again, thoroughly, and tells all its
+//! codes, placed in it ([`Report::Held`]), whatever the camera does
+//! meanwhile.
 
 use std::{
     collections::HashMap,
@@ -87,7 +88,7 @@ enum Job {
     /// one.
     Hold {
         shot: Option<Shot>,
-        /// The pause's session.
+        /// The pause's number.
         pause: u64,
     },
 }
@@ -127,10 +128,14 @@ struct State {
     /// The newest frame read since `last_read`'s, without codes (or
     /// offered while no format is read).
     last: Option<Shot>,
-    /// Changes with each start of the camera, and each pause.
+    /// Changes with each start and stop of the camera, and each pause:
+    /// frames and codes of an earlier one are left.
     session: u64,
     /// The view holds a frame: frames offered are left.
     paused: bool,
+    /// The pauses so far: the number of the one the view is in, while
+    /// paused.
+    pauses: u64,
     /// The view went: no more frames, no more codes.
     stopped: bool,
 }
@@ -149,8 +154,16 @@ impl State {
             }
             Some(Job::Hold {
                 shot: Some(shot), ..
-            }) => self.recycle(shot),
+            }) => self.put_back(shot),
             Some(Job::Hold { shot: None, .. }) | None => {}
+        }
+    }
+
+    /// Drops the frame waiting to be read, if one is; a pause's frame
+    /// stays.
+    fn drop_read(&mut self) {
+        if matches!(self.pending, Some(Job::Read(_))) {
+            self.drop_pending();
         }
     }
 
@@ -177,15 +190,33 @@ impl State {
         }
     }
 
-    /// The frame a pause at `now` holds, taken: the newest codes were read
-    /// in, if they were read lately, else the newest.
+    /// The frame a pause at `now` holds, taken, the others forgotten: the
+    /// newest codes were read in, if they were read lately, else the
+    /// newest.
     fn take_held(&mut self, now: Instant) -> Option<Shot> {
         let lately = matches!(&self.last_read, Some((_, at)) if now.duration_since(*at) <= LATELY);
-        if lately || self.last.is_none() {
+        let held = if lately || self.last.is_none() {
             self.last_read.take().map(|(shot, _)| shot)
         } else {
             self.last.take()
+        };
+        self.forget_shots();
+        held
+    }
+
+    /// `shot`, a pause's, is the newest frame again, for a pause before
+    /// the next frame: unless a frame came since.
+    fn put_back(&mut self, shot: Shot) {
+        if self.last.is_none() && self.last_read.is_none() {
+            self.last = Some(shot);
+        } else {
+            self.recycle(shot);
         }
+    }
+
+    /// Whether the view still holds the frame of pause `pause`.
+    fn holds(&self, pause: u64) -> bool {
+        !self.stopped && self.paused && self.pauses == pause
     }
 }
 
@@ -235,28 +266,27 @@ impl Pipeline {
             state.config = config;
             state.config_version += 1;
             // Cut to the old scan area.
-            if matches!(state.pending, Some(Job::Read(_))) {
-                state.drop_pending();
-            }
+            state.drop_read();
         }
     }
 
-    /// The camera started or stopped: a frame not read yet, the codes of
-    /// one being read and the frames kept for a pause are dropped, and
-    /// every code is new again.
+    /// The camera started or stopped: a frame not read yet and the codes
+    /// of one being read are dropped, and every code is new again. The
+    /// frames kept stay, for a pause while the camera is stopped, and a
+    /// pause goes on as it would.
     pub(crate) fn reset(&self) {
         let mut state = self.shared.state();
         state.session += 1;
-        state.drop_pending();
-        state.forget_shots();
+        state.drop_read();
     }
 
     /// The view holds a frame (`paused`), or goes on: while paused no
     /// frame is read, the codes of one being read are dropped, and after
     /// it every code is new again. Pausing holds a frame kept, if there is
-    /// one, and tells its picture, then its codes (none without a frame).
-    /// The pause's session, which its picture carries
-    /// ([`Report::Still`]).
+    /// one (the camera's last, if it is stopped), and tells its picture,
+    /// then its codes (none without a frame), whether the camera stops or
+    /// starts meanwhile or not. The pause's number, which its picture
+    /// carries ([`Report::Still`]).
     pub(crate) fn pause(&self, paused: bool) -> u64 {
         let mut state = self.shared.state();
         if state.paused != paused {
@@ -264,13 +294,14 @@ impl Pipeline {
             state.session += 1;
             state.drop_pending();
             if paused {
+                state.pauses += 1;
                 let shot = state.take_held(Instant::now());
-                let pause = state.session;
+                let pause = state.pauses;
                 state.pending = Some(Job::Hold { shot, pause });
                 self.shared.wake.notify_one();
             }
         }
-        state.session
+        state.pauses
     }
 }
 
@@ -424,7 +455,7 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                 }
             }
             Job::Hold { shot: None, pause } => {
-                if shared.holds(pause) {
+                if shared.state().holds(pause) {
                     tell(Report::Held(Vec::new()));
                 }
             }
@@ -433,8 +464,8 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                 pause,
             } => {
                 shot.picture.to_rgba(&mut rgba);
-                if !shared.holds(pause) {
-                    shared.state().recycle(shot);
+                if !shared.state().holds(pause) {
+                    shared.state().put_back(shot);
                     continue;
                 }
                 tell(Report::Still {
@@ -464,28 +495,14 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                     if state.stopped {
                         return;
                     }
-                    // Still the newest, for a pause again before a frame
-                    // comes.
-                    if state.last.is_none() && state.last_read.is_none() {
-                        state.last = Some(shot);
-                    } else {
-                        state.recycle(shot);
-                    }
-                    state.session == pause
+                    state.put_back(shot);
+                    state.holds(pause)
                 };
                 if current {
                     tell(Report::Held(placed(codes, fill)));
                 }
             }
         }
-    }
-}
-
-impl Shared {
-    /// Whether pause `pause` holds the view still.
-    fn holds(&self, pause: u64) -> bool {
-        let state = self.state();
-        !state.stopped && state.session == pause
     }
 }
 
@@ -731,12 +748,48 @@ mod tests {
         pipeline.pause(false);
         assert!(feeder.offer(&image, None, (240.0, 240.0)));
         assert_eq!(next(), Told::Scan(scanned));
+    }
 
-        // Nothing kept since the camera started again: no frame to hold,
-        // and no codes.
-        pipeline.reset();
+    /// `paused` and the camera's running are apart: a pause while the
+    /// camera is stopped holds its last frame, so the app may pause and
+    /// stop it in either order, and a pause is told even when the camera
+    /// stops and starts again right after. A pause before the next frame
+    /// holds the same frame again. Before any frame there is nothing to
+    /// hold, and no codes.
+    #[test]
+    fn a_pause_holds_the_last_frame_whatever_the_camera_does() {
+        let (photo, text) = photo();
+        let image = LumaImage::new(photo.as_raw(), 240, 240).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap());
+        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
         pipeline.pause(true);
         assert_eq!(next(), Told::Held(vec![]));
+        pipeline.pause(false);
+
+        assert!(pipeline.feeder().offer(&image, None, (240.0, 240.0)));
+        let Told::Scan(scanned) = next() else {
+            panic!("a scan first");
+        };
+        assert_eq!(values(&scanned), [text.as_str()]);
+        let holds = || {
+            assert_eq!(next(), Told::Still((240, 240), true));
+            assert_eq!(next(), Told::Held(scanned.clone()));
+        };
+        // Stopped, then paused.
+        pipeline.reset();
+        pipeline.pause(true);
+        holds();
+        // Again, no frame between.
+        pipeline.pause(false);
+        pipeline.pause(true);
+        holds();
+        // Paused, then stopped and started again at once.
+        pipeline.pause(false);
+        pipeline.pause(true);
+        pipeline.reset();
+        pipeline.reset();
+        holds();
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
     }
 
@@ -754,7 +807,8 @@ mod tests {
     }
 
     /// The frame codes were read in is held over a newer one without them
-    /// while it is recent, the newer after; a frame is held only once.
+    /// while it is recent, the newer after; the frame held, put back, is
+    /// held again, unless a frame came since.
     #[test]
     fn a_pause_holds_the_frame_codes_were_read_in_lately_else_the_newest() {
         let read = Instant::now();
@@ -767,13 +821,19 @@ mod tests {
         state.read_in(shot(1), read);
         state.newest(shot(2));
         assert_eq!(held(&mut state, LATELY), Some(1));
-        assert_eq!(held(&mut state, LATELY), Some(2));
         assert_eq!(held(&mut state, LATELY), None);
 
         state.read_in(shot(1), read);
         state.newest(shot(2));
         assert_eq!(held(&mut state, LATELY * 2), Some(2));
         // Read long ago, and nothing newer: still the newest frame.
+        state.read_in(shot(1), read);
         assert_eq!(held(&mut state, LATELY * 2), Some(1));
+
+        state.put_back(shot(3));
+        assert_eq!(held(&mut state, LATELY), Some(3));
+        state.newest(shot(4));
+        state.put_back(shot(3));
+        assert_eq!(held(&mut state, LATELY), Some(4));
     }
 }

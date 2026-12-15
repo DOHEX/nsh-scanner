@@ -393,6 +393,44 @@ fn a_paused_view_tells_the_codes_of_the_frame_it_holds() {
     );
 }
 
+/// `paused` and the camera's running are apart: a paused view stays
+/// paused while the camera stops in the background and runs again after,
+/// and the codes of the frame it holds reach the app while the camera is
+/// stopped.
+#[test]
+fn a_paused_view_stays_paused_while_the_camera_stops() {
+    let (engine, rx) = start(Root::of::<HoldAtScan>(), Os::Android);
+    let mounted = until(&rx, |batch| shows(batch, "Live"));
+    let camera = cameras(&mounted)[0];
+    let code = json!({
+        "rawValue": "x",
+        "format": "qr_code",
+        "boundingBox": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
+        "points": [],
+    });
+    native_event(&engine, camera, "scan", json!({ "codes": [code] }));
+    let paused = until(&rx, |batch| sent(batch, camera, "paused"));
+    assert_eq!(prop(&paused, camera, "paused"), Some(json!(true)));
+
+    engine
+        .control()
+        .set_environment(environment(Os::Android, Lifecycle::Background));
+    let stopped = until(&rx, |batch| sent(batch, camera, "running"));
+    assert_eq!(prop(&stopped, camera, "running"), Some(json!(false)));
+    native_event(&engine, camera, "paused", json!({ "codes": [code] }));
+    let told = until(&rx, |batch| shows(batch, "Held 1"));
+    assert!(told.iter().any(|b| shows(b, "Held 1")));
+
+    engine
+        .control()
+        .set_environment(environment(Os::Android, Lifecycle::Active));
+    let back = until(&rx, |batch| sent(batch, camera, "running"));
+    assert_eq!(prop(&back, camera, "running"), Some(json!(true)));
+    for batches in [&stopped, &told, &back] {
+        assert_eq!(prop(batches, camera, "paused"), None, "paused stays");
+    }
+}
+
 /// The camera stops while the app is in the background, not while the
 /// system only shows something over it, and runs again when it is back.
 #[test]
