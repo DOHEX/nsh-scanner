@@ -364,7 +364,7 @@ extern "system" fn frame(
                     _ => None,
                 };
                 feeder.offer(
-                    &image.rotated(rotation_of(rotation)),
+                    &image.rotated(Rotation::clockwise(rotation)),
                     chroma,
                     (view_width, view_height),
                 );
@@ -390,7 +390,7 @@ extern "system" fn view_changed(
 ) {
     let told = panic::catch_unwind(|| {
         if let Some(feeder) = feeders().get(&handle).cloned() {
-            feeder.view_changed(rotation_of(rotation), (view_width, view_height));
+            feeder.view_changed(Rotation::clockwise(rotation), (view_width, view_height));
         }
     });
     if told.is_err() {
@@ -435,16 +435,6 @@ fn show_still(camera: &GlobalRef, pause: u64, rgba: &[u8], (width, height): (u32
     });
     if let Err(error) = shown {
         log::error!("nsh-scanner: the held frame was not shown: {error}");
-    }
-}
-
-/// The turn of `degrees` clockwise.
-fn rotation_of(degrees: jint) -> Rotation {
-    match degrees.rem_euclid(360) {
-        90 => Rotation::Clockwise90,
-        180 => Rotation::Clockwise180,
-        270 => Rotation::Clockwise270,
-        _ => Rotation::Upright,
     }
 }
 

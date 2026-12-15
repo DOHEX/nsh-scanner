@@ -30,6 +30,18 @@ impl Rotation {
             Self::Clockwise90 | Self::Clockwise270 => (height, width),
         }
     }
+
+    /// The turn of `degrees` clockwise, as Android's camera tells it: a
+    /// multiple of 90 of any sign. Any other angle is upright.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn clockwise(degrees: i32) -> Self {
+        match degrees.rem_euclid(360) {
+            90 => Self::Clockwise90,
+            180 => Self::Clockwise180,
+            270 => Self::Clockwise270,
+            _ => Self::Upright,
+        }
+    }
 }
 
 /// A grayscale image in memory: one byte of luminance per pixel, row after
@@ -163,3 +175,53 @@ impl fmt::Display for ImageError {
 }
 
 impl std::error::Error for ImageError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The turns `ScannerCamera` hands Rust with each frame, and those a
+    /// sum of angles gives before it is taken modulo 360.
+    #[test]
+    fn degrees_clockwise_are_a_rotation() {
+        let cases = [
+            (0, Rotation::Upright),
+            (90, Rotation::Clockwise90),
+            (180, Rotation::Clockwise180),
+            (270, Rotation::Clockwise270),
+            (360, Rotation::Upright),
+            (450, Rotation::Clockwise90),
+            (-90, Rotation::Clockwise270),
+            (-180, Rotation::Clockwise180),
+            (-270, Rotation::Clockwise90),
+        ];
+        for (degrees, rotation) in cases {
+            assert_eq!(Rotation::clockwise(degrees), rotation, "{degrees}°");
+        }
+    }
+
+    #[test]
+    fn angles_between_quarter_turns_are_upright() {
+        for degrees in [1, 45, 89, 135, 359, i32::MAX, i32::MIN] {
+            assert_eq!(
+                Rotation::clockwise(degrees),
+                Rotation::Upright,
+                "{degrees}°"
+            );
+        }
+    }
+
+    #[test]
+    fn a_quarter_turn_swaps_the_upright_size() {
+        assert_eq!(Rotation::Upright.upright_size((1280, 720)), (1280, 720));
+        assert_eq!(Rotation::Clockwise90.upright_size((1280, 720)), (720, 1280));
+        assert_eq!(
+            Rotation::Clockwise180.upright_size((1280, 720)),
+            (1280, 720)
+        );
+        assert_eq!(
+            Rotation::Clockwise270.upright_size((1280, 720)),
+            (720, 1280)
+        );
+    }
+}
