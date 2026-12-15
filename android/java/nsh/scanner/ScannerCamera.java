@@ -43,7 +43,8 @@ import org.json.JSONObject;
  * <p>The UI thread runs the view's callbacks and decides whether the camera is open ({@link #update}): while the
  * element runs it, the view shows, and the app may use the camera. The camera's own thread opens and closes it and
  * receives its frames; a camera that opens for a decision taken back since is closed at once. An error closes the
- * camera, tells the element, and keeps it closed until the element runs it again. A paused camera stays open with
+ * camera, tells the element, and keeps it closed until the element runs it again. The preview's first frame after the
+ * camera opens tells the element it is ready, once the frame held (below) is gone. A paused camera stays open with
  * its repeating request stopped ({@link #setPaused}), and the frame Rust holds shows over the preview ({@link
  * #showHeld}) until the preview's first frame after it, the background between included.
  */
@@ -103,6 +104,8 @@ public final class ScannerCamera
     private SurfaceTexture texture;
     /** Whether the camera's thread was last told to open the camera. */
     private boolean open;
+    /** The preview showed a frame of the camera opened last: the element was told it is ready. */
+    private boolean live;
     /** The element holds a frame. */
     private boolean held;
     /** Rust's number of the element's pause: a frame of an earlier one is not shown. */
@@ -218,6 +221,7 @@ public final class ScannerCamera
         if (wanted == open) return;
         open = wanted;
         if (wanted) {
+            live = false;
             SurfaceTexture target = texture;
             cameraThread.post(() -> openCamera(target));
         } else {
@@ -283,8 +287,13 @@ public final class ScannerCamera
 
     @Override
     public void onSurfaceTextureUpdated(SurfaceTexture surface) {
-        // The camera runs again: the preview shows. (Frames in flight while held land under the frame held.)
-        if (!held) hideStill();
+        // Frames in flight while held land under the frame held: only a frame that shows counts.
+        if (held) return;
+        hideStill();
+        if (open && !live) {
+            live = true;
+            listener.accept("ready", "{}");
+        }
     }
 
     @Override

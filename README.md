@@ -57,6 +57,7 @@ narrower in), with its children over it.
 
 | Event | Data | |
 |---|---|---|
+| `onReady` | | The camera's preview shows its first frame: once for each start of the camera (`active` turning true, the app back from the background, after an error); a camera started while paused tells once the pause ends. Until the first, the view shows no picture: bring in what is drawn over the camera here. |
 | `onScan` | `{ codes }` | Codes came into view. A code staying in view is reported once; out of view for a moment, after the camera started again or after a pause, it is new. |
 | `onPaused` | `{ codes }` | The view holds a frame: every code in it, none perhaps, placed where the held frame shows them. Once for each pause, whether the camera stops or runs meanwhile. |
 | `onPausedLayout` | `{ codes }` | The paused view turned with the display or changed size: `onPaused`'s codes, placed where the held frame shows them now. The pause goes on. Not told when `onPaused` had no codes. |

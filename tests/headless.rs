@@ -194,6 +194,7 @@ fn ScanScreen() -> impl IntoElement {
                         active.set(false);
                     }
                 })
+                .on_ready(move || heard.set("Ready".into()))
                 .on_error(move |event: &ScannerViewEvent| {
                     if let ScannerViewEvent::Error { code, .. } = event {
                         heard.set(format!("Error {code}"));
@@ -270,9 +271,9 @@ fn FrameUntilScan() -> impl IntoElement {
 }
 
 /// On Android the view is the camera: its formats and the place of its
-/// scan area reach the camera, a code the camera reads comes back as
-/// `onScan`, placed in the view, and the app stopping at it stops the
-/// camera.
+/// scan area reach the camera, its preview's first frame comes back as
+/// `onReady`, a code the camera reads as `onScan`, placed in the view,
+/// and the app stopping at it stops the camera.
 #[test]
 fn on_android_the_view_is_the_camera_and_reports_the_codes_it_reads() {
     let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
@@ -293,6 +294,12 @@ fn on_android_the_view_is_the_camera_and_reports_the_codes_it_reads() {
         wanted
     ));
 
+    native_event(&engine, camera, "ready", json!({}));
+    assert!(
+        until(&rx, |batch| shows(batch, "Ready"))
+            .iter()
+            .any(|b| shows(b, "Ready"))
+    );
     native_event(
         &engine,
         camera,
@@ -579,6 +586,7 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         "  paused?: boolean;",
         "  onPaused?: (event: { codes: (DetectedBarcode)[] }) => void;",
         "  onPausedLayout?: (event: { codes: (DetectedBarcode)[] }) => void;",
+        "  onReady?: () => void;",
         "  onError?: (event: { code: string; message: string }) => void;",
         "export type BarcodeFormat = \"aztec\" | \"code_128\" | \"code_39\" | \"code_93\" | \"codabar\" | \"data_matrix\" | \"ean_13\" | \"ean_8\" | \"itf\" | \"pdf417\" | \"qr_code\" | \"upc_a\" | \"upc_e\";",
         "export interface DetectedBarcode {",

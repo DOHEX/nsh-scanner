@@ -151,6 +151,13 @@ pub enum ScannerViewEvent {
         /// The codes, each with its text, format and place in the view.
         codes: Vec<DetectedBarcode>,
     },
+    /// The camera runs and its preview shows its first frame: once for
+    /// each start of the camera (`active` turning true, the app back from
+    /// the background, after an error), and for a camera started while
+    /// paused once the pause ends. Until the first, the view shows no
+    /// picture: an app shows its own placeholder, and brings in what it
+    /// draws over the camera here.
+    Ready,
     /// The view holds a frame (`paused`): all the codes in it, none
     /// perhaps, placed where the held frame shows them; none when the view
     /// had no frame to hold. Told once for each pause, whether the camera
@@ -285,6 +292,7 @@ fn camera(
             "pausedLayout" => cx.emit(ScannerViewEvent::PausedLayout {
                 codes: wire::codes_of(&event.data),
             }),
+            "ready" => cx.emit(ScannerViewEvent::Ready),
             "error" => cx.emit(ScannerViewEvent::Error {
                 code: wire::text(&event.data, "code"),
                 message: wire::text(&event.data, "message"),
