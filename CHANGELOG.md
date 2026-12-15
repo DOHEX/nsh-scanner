@@ -22,3 +22,11 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
   device.
 - The decoding core for Rust: `Decoder`, `DecoderOptions`, `LumaImage`,
   `Rotation`, `Region`, `DetectedBarcode` and `BarcodeFormat`.
+- `ScannerView` camera controls: `torch`, `zoom`, `facing` (`"back"` or
+  `"front"`, the `CameraFacing` type) and `tapToFocus` (on by default).
+  `onReady` now tells what the camera can do: `{ torch, maxZoom }`. The front
+  camera's preview is a mirror image, and codes are placed where it shows
+  them.
+- The fake camera's `device` method sets what the camera can do (torch, zoom,
+  front camera), and `views` reports each view's `torch`, `zoom`, `facing`
+  and `tapToFocus`.

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.ImageFormat;
 import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -13,19 +14,24 @@ import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.hardware.display.DisplayManager;
 import android.media.Image;
 import android.media.ImageReader;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.util.Log;
+import android.util.Range;
 import android.util.Size;
 import android.view.Display;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import java.nio.ByteBuffer;
@@ -35,8 +41,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * The camera of one scanner view, made for its element by the crate's Rust ({@code src/android.rs}): the back
- * camera's preview, through Camera2, in a {@link TextureView} it fills as a viewfinder does (scaled to cover the
+ * The camera of one scanner view, made for its element by the crate's Rust ({@code src/android.rs}): the back or
+ * front camera's preview ({@link #setFacing}), through Camera2, in a {@link TextureView} it fills as a viewfinder does (scaled to cover the
  * view, cut at the sides it overflows), and the planes of each frame handed to Rust ({@link #frame}) with the turn
  * that stands it upright on the display and the view's size.
  *
@@ -47,6 +53,11 @@ import org.json.JSONObject;
  * camera opens tells the element it is ready, once the frame held (below) is gone. A paused camera stays open with
  * its repeating request stopped ({@link #setPaused}), and the frame Rust holds shows over the preview ({@link
  * #showHeld}) until the preview's first frame after it, the background between included.
+ *
+ * <p>The element's controls go into the preview's request on the camera's thread: the torch ({@link #setTorch}) and
+ * the zoom ({@link #setZoom}) as far as the camera has them, which the element is told when it is ready; a tap on the
+ * view focuses there for {@link #FOCUS_HOLD} ms ({@link #setTapToFocus}). The front camera's preview is a mirror
+ * image, as the camera's framework shows it: its frames go to Rust as they are, with word that the view mirrors them.
  */
 public final class ScannerCamera
         implements TextureView.SurfaceTextureListener, DisplayManager.DisplayListener, View.OnAttachStateChangeListener {
@@ -55,13 +66,18 @@ public final class ScannerCamera
     private static final int MAX_FRAME = 1280;
     /** The longest side of the preview. */
     private static final int MAX_PREVIEW = 1920;
+    /** How long a tap's focus holds before the camera focuses on its own again, in ms. */
+    static final long FOCUS_HOLD = 4000;
+    /** The side of the area a tap focuses on, as a part of the shorter side of what the camera shows. */
+    private static final float FOCUS_AREA = 0.15f;
 
     /**
      * Hands Rust the planes of a frame {@code width} × {@code height} pixels large, which must turn {@code rotation}
      * degrees clockwise to stand upright on the display, shown in a view {@code viewWidth} × {@code viewHeight} dp
      * large: its luminance in rows {@code rowStride} bytes apart, and its chroma, one sample of {@code u} and one of
-     * {@code v} for each 2 × 2 pixels, {@code chromaPixelStride} bytes apart in rows {@code chromaRowStride} apart.
-     * Registered by {@code src/android.rs}; Rust is done with the buffers when it returns.
+     * {@code v} for each 2 × 2 pixels, {@code chromaPixelStride} bytes apart in rows {@code chromaRowStride} apart;
+     * the view shows it left for right if {@code mirrored} (the front camera's). Registered by {@code src/android.rs};
+     * Rust is done with the buffers when it returns.
      */
     static native void frame(
             long handle,
@@ -75,7 +91,8 @@ public final class ScannerCamera
             int chromaPixelStride,
             int rotation,
             float viewWidth,
-            float viewHeight);
+            float viewHeight,
+            boolean mirrored);
 
     /**
      * Tells Rust how the view shows the camera's frames: turned {@code rotation} degrees clockwise to stand upright,
@@ -112,6 +129,13 @@ public final class ScannerCamera
     private long pause;
     /** The frame held, as the camera stores it; drawn by {@link #still}. */
     private Bitmap picture;
+    /** The element scans with the front camera. */
+    private boolean front;
+    /** A tap on the view focuses there. */
+    private boolean tapToFocus = true;
+    /** Where the touch that may be a tap went down, in the view's pixels; NaN while none is. */
+    private float downX = Float.NaN;
+    private float downY = Float.NaN;
 
     // The camera thread's.
     private CameraDevice device;
@@ -124,6 +148,22 @@ public final class ScannerCamera
     private Surface previewSurface;
     /** Changes with each open and close: callbacks of an earlier one close what they get. */
     private int opening;
+    /** The preview's request as the controls set it, once configured. */
+    private CaptureRequest.Builder request;
+    /** The focus the camera keeps on its own. */
+    private int focusMode;
+    /** The torch the element wants, and the zoom. */
+    private boolean torch;
+    private float zoom = 1;
+    /** Changes with each tap's focus and each open: an earlier tap's end does nothing. */
+    private int focusing;
+    /** The open camera's sensor pixels, and whether it zooms by ratio (API 30) rather than by cropping. */
+    private Rect activeArray;
+    private boolean zoomsByRatio;
+    /** The focus areas and exposure areas the open camera takes, and whether it focuses once on request. */
+    private int focusAreas;
+    private int exposureAreas;
+    private boolean focusesOnce;
 
     // Written on one thread, read on the other.
     /** The display's rotation from its natural orientation, counterclockwise, in degrees. */
@@ -131,6 +171,13 @@ public final class ScannerCamera
     /** How far the sensor's frames turn clockwise to stand upright in the device's natural orientation. */
     private volatile int sensorOrientation = 90;
     private volatile Size previewSize;
+    /** The size of the frames read. */
+    private volatile Size frameSize;
+    /** The open camera is the front one: its preview is a mirror image. */
+    private volatile boolean mirrored;
+    /** The open camera has a torch, and zooms this far. */
+    private volatile boolean hasTorch;
+    private volatile float maxZoom = 1;
     private volatile float viewWidth;
     private volatile float viewHeight;
     private volatile boolean linkFailureLogged;
@@ -152,6 +199,7 @@ public final class ScannerCamera
         root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         root.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.addView(still, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.setOnTouchListener((v, event) -> touched(event));
         thread.start();
         cameraThread = new Handler(thread.getLooper());
     }
@@ -201,6 +249,41 @@ public final class ScannerCamera
         });
     }
 
+    /** The element scans with the front camera, or the back one: an open camera opens again, the other. UI thread. */
+    public void setFacing(boolean front) {
+        if (front == this.front) return;
+        this.front = front;
+        // The other camera may be there when this one was not.
+        failed = false;
+        if (open) {
+            open = false;
+            cameraThread.post(this::closeCamera);
+        }
+        update();
+    }
+
+    /** The element lights the torch, or puts it out: while the camera runs, if it has one. UI thread. */
+    public void setTorch(boolean on) {
+        cameraThread.post(() -> {
+            torch = on;
+            controlsChanged();
+        });
+    }
+
+    /** The element zooms in {@code ratio} times, 1 not at all: as far as the camera goes. UI thread. */
+    public void setZoom(float ratio) {
+        cameraThread.post(() -> {
+            zoom = ratio;
+            controlsChanged();
+        });
+    }
+
+    /** Whether a tap on the view focuses there. UI thread. */
+    public void setTapToFocus(boolean on) {
+        tapToFocus = on;
+        if (!on) downX = downY = Float.NaN;
+    }
+
     /** The user answered the camera's permission prompt. Any thread. */
     public void permissionAnswered() {
         main.post(this::update);
@@ -223,7 +306,8 @@ public final class ScannerCamera
         if (wanted) {
             live = false;
             SurfaceTexture target = texture;
-            cameraThread.post(() -> openCamera(target));
+            boolean facingFront = front;
+            cameraThread.post(() -> openCamera(target, facingFront));
         } else {
             cameraThread.post(this::closeCamera);
         }
@@ -237,17 +321,24 @@ public final class ScannerCamera
         float width = view.getWidth();
         float height = view.getHeight();
         if (picture == null || width == 0 || height == 0) return;
-        int turn = rotation();
+        still.setImageMatrix(shown(width, height, picture.getWidth(), picture.getHeight(), rotation(), mirrored));
+    }
+
+    /**
+     * How a view {@code width} × {@code height} shows a frame {@code frameWidth} × {@code frameHeight} as stored:
+     * turned {@code turn} degrees clockwise, left for right if {@code mirrored}, scaled to cover the view, centered.
+     * From the frame's pixels to the view's.
+     */
+    static Matrix shown(float width, float height, float frameWidth, float frameHeight, int turn, boolean mirrored) {
         boolean sideways = turn % 180 != 0;
-        float frameWidth = picture.getWidth();
-        float frameHeight = picture.getHeight();
         float scale = Math.max(width / (sideways ? frameHeight : frameWidth), height / (sideways ? frameWidth : frameHeight));
         Matrix matrix = new Matrix();
         matrix.setTranslate(-frameWidth / 2f, -frameHeight / 2f);
         matrix.postRotate(turn);
+        if (mirrored) matrix.postScale(-1, 1);
         matrix.postScale(scale, scale);
         matrix.postTranslate(width / 2f, height / 2f);
-        still.setImageMatrix(matrix);
+        return matrix;
     }
 
     private void hideStill() {
@@ -292,8 +383,74 @@ public final class ScannerCamera
         hideStill();
         if (open && !live) {
             live = true;
-            listener.accept("ready", "{}");
+            listener.accept("ready", ready(hasTorch, maxZoom));
         }
+    }
+
+    /** The data of {@code ready}: what the open camera can do. */
+    static String ready(boolean torch, float maxZoom) {
+        try {
+            JSONObject ready = new JSONObject();
+            ready.put("torch", torch);
+            ready.put("maxZoom", (double) maxZoom);
+            return ready.toString();
+        } catch (JSONException e) {
+            return "{}";
+        }
+    }
+
+    /**
+     * A touch on the view: one that lifts where it went down is a tap, which focuses there while the camera shows its
+     * preview. The app's views over the camera take theirs first. UI thread.
+     */
+    private boolean touched(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (!tapToFocus || !open || held) return false;
+                downX = event.getX();
+                downY = event.getY();
+                return true;
+            case MotionEvent.ACTION_UP:
+                float slop = ViewConfiguration.get(context).getScaledTouchSlop();
+                boolean tap = Math.hypot(event.getX() - downX, event.getY() - downY) <= slop;
+                downX = downY = Float.NaN;
+                if (tap && tapToFocus && open && !held) {
+                    root.performClick();
+                    focusAt(event.getX(), event.getY());
+                }
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                downX = downY = Float.NaN;
+                return true;
+            default:
+                return !Float.isNaN(downX);
+        }
+    }
+
+    /** Focuses on point ({@code x}, {@code y}) of the view, in its pixels. UI thread. */
+    private void focusAt(float x, float y) {
+        Size frame = frameSize;
+        float width = view.getWidth();
+        float height = view.getHeight();
+        if (frame == null || width == 0 || height == 0) return;
+        float[] point = stored(x, y, width, height, frame.getWidth(), frame.getHeight(), rotation(), mirrored);
+        cameraThread.post(() -> focusOn(point[0], point[1]));
+    }
+
+    /**
+     * Point ({@code x}, {@code y}) of a view {@code width} × {@code height} showing frames {@code frameWidth} ×
+     * {@code frameHeight} as {@link #shown} does: where it is in the frame as stored, in fractions of its width and
+     * height, kept within the frame.
+     */
+    static float[] stored(float x, float y, float width, float height, int frameWidth, int frameHeight, int turn, boolean mirrored) {
+        Matrix toView = shown(width, height, frameWidth, frameHeight, turn, mirrored);
+        Matrix toFrame = new Matrix();
+        toView.invert(toFrame);
+        float[] point = {x, y};
+        toFrame.mapPoints(point);
+        point[0] = Math.max(0, Math.min(1, point[0] / frameWidth));
+        point[1] = Math.max(0, Math.min(1, point[1] / frameHeight));
+        return point;
     }
 
     @Override
@@ -383,19 +540,21 @@ public final class ScannerCamera
 
     // --- The camera (its thread) ------------------------------------------------------------------------------
 
-    private void openCamera(SurfaceTexture target) {
+    private void openCamera(SurfaceTexture target, boolean facingFront) {
         closeCamera();
         int token = opening;
         CameraManager manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
         try {
-            String id = backCamera(manager);
+            String id = camera(manager, facingFront ? CameraCharacteristics.LENS_FACING_FRONT : CameraCharacteristics.LENS_FACING_BACK);
             if (id == null) {
-                fail("ERR_FEATURE_UNAVAILABLE_ON_PLATFORM", "this device has no back camera");
+                fail("ERR_FEATURE_UNAVAILABLE_ON_PLATFORM", "this device has no " + (facingFront ? "front" : "back") + " camera");
                 return;
             }
             CameraCharacteristics characteristics = manager.getCameraCharacteristics(id);
             Integer orientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
             sensorOrientation = orientation == null ? 90 : orientation;
+            mirrored = facingFront;
+            controlsOf(characteristics);
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             if (map == null) {
                 fail("EIO", "the camera reports no stream sizes");
@@ -403,12 +562,16 @@ public final class ScannerCamera
             }
             Size[] sizes = sizes(map, viewWidth, viewHeight);
             previewSize = sizes[1];
+            frameSize = sizes[0];
             main.post(this::transform);
             target.setDefaultBufferSize(sizes[1].getWidth(), sizes[1].getHeight());
             previewSurface = new Surface(target);
             reader = ImageReader.newInstance(sizes[0].getWidth(), sizes[0].getHeight(), ImageFormat.YUV_420_888, 2);
             reader.setOnImageAvailableListener(this::onFrame, cameraThread);
-            int focus = focusMode(characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES));
+            int[] focusModes = characteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+            int focus = focusMode(focusModes);
+            focusesOnce = offers(focusModes, CaptureRequest.CONTROL_AF_MODE_AUTO);
+            focusMode = focus;
             manager.openCamera(
                     id,
                     new CameraDevice.StateCallback() {
@@ -464,6 +627,8 @@ public final class ScannerCamera
                                 request.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
                                 request.set(CaptureRequest.CONTROL_AF_MODE, focus);
                                 ScannerCamera.this.session = session;
+                                ScannerCamera.this.request = request;
+                                applyControls();
                                 preview = request.build();
                             } catch (CameraAccessException e) {
                                 fail(accessErrorCode(e.getReason()), String.valueOf(e.getMessage()));
@@ -505,17 +670,163 @@ public final class ScannerCamera
         }
     }
 
-    /** How far the camera's frames turn clockwise to stand upright on the display. */
+    /**
+     * What the opened camera offers of the controls: a torch, a zoom (by ratio from API 30, else by cropping its
+     * sensor), areas to focus and meter on. Camera thread.
+     */
+    private void controlsOf(CameraCharacteristics characteristics) {
+        Boolean flash = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+        hasTorch = flash != null && flash;
+        activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        zoomsByRatio = false;
+        float most = 1;
+        if (Build.VERSION.SDK_INT >= 30) {
+            Range<Float> ratios = characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+            if (ratios != null) {
+                zoomsByRatio = true;
+                most = ratios.getUpper();
+            }
+        }
+        if (!zoomsByRatio) {
+            Float digital = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+            most = digital == null || activeArray == null ? 1 : digital;
+        }
+        maxZoom = Math.max(1, most);
+        Integer af = characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF);
+        Integer ae = characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE);
+        focusAreas = af == null ? 0 : af;
+        exposureAreas = ae == null ? 0 : ae;
+    }
+
+    /** The torch or the zoom changed: the preview runs with them. Camera thread. */
+    private void controlsChanged() {
+        if (request == null) return;
+        applyControls();
+        preview = request.build();
+        repeat();
+    }
+
+    /** Sets the torch and the zoom in the preview's request, as far as the camera has them. Camera thread. */
+    private void applyControls() {
+        request.set(CaptureRequest.FLASH_MODE, torch && hasTorch ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
+        float ratio = zoomOf(zoom, maxZoom);
+        if (zoomsByRatio) {
+            if (Build.VERSION.SDK_INT >= 30) request.set(CaptureRequest.CONTROL_ZOOM_RATIO, ratio);
+        } else if (activeArray != null) {
+            request.set(CaptureRequest.SCALER_CROP_REGION, crop(activeArray, ratio));
+        }
+    }
+
+    /** The zoom used for {@code wanted}: from 1 to {@code most}, 1 for what is not a number. */
+    static float zoomOf(float wanted, float most) {
+        if (Float.isNaN(wanted)) return 1;
+        return Math.max(1, Math.min(most, wanted));
+    }
+
+    /** The middle of the sensor's {@code active} pixels a zoom of {@code ratio} shows. */
+    static Rect crop(Rect active, float ratio) {
+        int width = Math.round(active.width() / ratio);
+        int height = Math.round(active.height() / ratio);
+        int left = active.left + (active.width() - width) / 2;
+        int top = active.top + (active.height() - height) / 2;
+        return new Rect(left, top, left + width, top + height);
+    }
+
+    /**
+     * Focuses, and meters, on point ({@code u}, {@code v}) of the frames as stored (fractions of their width and
+     * height) for {@link #FOCUS_HOLD} ms, then lets the camera focus on its own again. Nothing while paused, or on a
+     * camera without areas to focus on. Camera thread.
+     */
+    private void focusOn(float u, float v) {
+        Size frame = frameSize;
+        if (session == null || request == null || paused || frame == null || activeArray == null) return;
+        if (focusAreas == 0 || !focusesOnce) return;
+        // The regions are in the sensor's pixels as the zoom shows them: the whole array when zooming by ratio,
+        // the crop otherwise.
+        Rect field = zoomsByRatio ? new Rect(0, 0, activeArray.width(), activeArray.height()) : crop(activeArray, zoomOf(zoom, maxZoom));
+        MeteringRectangle[] area = {new MeteringRectangle(focusArea(field, frame.getWidth(), frame.getHeight(), u, v), MeteringRectangle.METERING_WEIGHT_MAX)};
+        int token = ++focusing;
+        try {
+            request.set(CaptureRequest.CONTROL_AF_REGIONS, area);
+            if (exposureAreas > 0) request.set(CaptureRequest.CONTROL_AE_REGIONS, area);
+            request.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO);
+            request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
+            preview = request.build();
+            session.setRepeatingRequest(preview, null, cameraThread);
+            request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START);
+            session.capture(request.build(), null, cameraThread);
+            request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
+        } catch (CameraAccessException e) {
+            fail(accessErrorCode(e.getReason()), String.valueOf(e.getMessage()));
+            return;
+        } catch (RuntimeException e) {
+            fail("EIO", String.valueOf(e));
+            return;
+        }
+        cameraThread.postDelayed(() -> {
+            if (token == focusing) unfocus();
+        }, FOCUS_HOLD);
+    }
+
+    /** A tap's focus ends: the camera focuses on its own again. Camera thread. */
+    private void unfocus() {
+        if (session == null || request == null) return;
+        request.set(CaptureRequest.CONTROL_AF_REGIONS, null);
+        request.set(CaptureRequest.CONTROL_AE_REGIONS, null);
+        request.set(CaptureRequest.CONTROL_AF_MODE, focusMode);
+        try {
+            request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+            session.capture(request.build(), null, cameraThread);
+        } catch (CameraAccessException | RuntimeException e) {
+            // The repeating request below starts the camera's own focus all the same.
+            Log.w(TAG, "the tap's focus was not cancelled", e);
+        }
+        request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
+        preview = request.build();
+        repeat();
+    }
+
+    /**
+     * The sensor's area to focus on at point ({@code u}, {@code v}) of frames {@code frameWidth} × {@code
+     * frameHeight}: the frames show the middle of {@code field} of their own ratio, and the area is {@link
+     * #FOCUS_AREA} of its shorter side square, kept within it.
+     */
+    static Rect focusArea(Rect field, int frameWidth, int frameHeight, float u, float v) {
+        float ratio = (float) frameWidth / frameHeight;
+        float width = field.width();
+        float height = field.height();
+        if (width / height > ratio) {
+            width = height * ratio;
+        } else {
+            height = width / ratio;
+        }
+        float left = field.left + (field.width() - width) / 2f;
+        float top = field.top + (field.height() - height) / 2f;
+        int side = Math.max(1, Math.round(Math.min(width, height) * FOCUS_AREA));
+        int x = Math.round(left + u * width - side / 2f);
+        int y = Math.round(top + v * height - side / 2f);
+        x = Math.max(field.left, Math.min(field.right - side, x));
+        y = Math.max(field.top, Math.min(field.bottom - side, y));
+        return new Rect(x, y, x + side, y + side);
+    }
+
+    /**
+     * How far the camera's frames turn clockwise to stand upright on the display: the front camera's sensor turns the
+     * other way as the display does.
+     */
     private int rotation() {
+        if (mirrored) return (sensorOrientation + displayRotation) % 360;
         return (sensorOrientation - displayRotation + 360) % 360;
     }
 
     /** Closes what is open; callbacks of the camera being opened close it when they come. */
     private void closeCamera() {
         opening++;
+        focusing++;
         // Closed with the device.
         session = null;
         preview = null;
+        request = null;
         if (device != null) {
             device.close();
             device = null;
@@ -567,7 +878,8 @@ public final class ScannerCamera
                     planes[1].getPixelStride(),
                     rotation(),
                     viewWidth,
-                    viewHeight);
+                    viewHeight,
+                    mirrored);
         } catch (LinkageError e) {
             linkFailed(e);
         } finally {
@@ -585,9 +897,14 @@ public final class ScannerCamera
     // --- Choices ----------------------------------------------------------------------------------------------
 
     private static String backCamera(CameraManager manager) throws CameraAccessException {
+        return camera(manager, CameraCharacteristics.LENS_FACING_BACK);
+    }
+
+    /** The first camera facing {@code lens} ({@code LENS_FACING_BACK}, {@code LENS_FACING_FRONT}), if there is one. */
+    private static String camera(CameraManager manager, int lens) throws CameraAccessException {
         for (String id : manager.getCameraIdList()) {
             Integer facing = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
-            if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) return id;
+            if (facing != null && facing == lens) return id;
         }
         return null;
     }
@@ -642,6 +959,12 @@ public final class ScannerCamera
 
     private static long area(Size size) {
         return (long) size.getWidth() * size.getHeight();
+    }
+
+    private static boolean offers(int[] available, int mode) {
+        if (available == null) return false;
+        for (int offered : available) if (offered == mode) return true;
+        return false;
     }
 
     private static int focusMode(int[] available) {

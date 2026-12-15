@@ -8,7 +8,10 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::{decode::DetectedBarcode, fake, format::BarcodeFormat, geometry::Region, wire};
+use crate::{
+    decode::DetectedBarcode, facing::CameraFacing, fake, format::BarcodeFormat, geometry::Region,
+    wire,
+};
 
 /// The native component of [`ScannerView`], which this crate registers on
 /// Android: for tests of the crate's own, not a part of its API.
@@ -47,6 +50,30 @@ pub struct ScannerViewProps {
     /// every frame.
     #[prop(default = vec![BarcodeFormat::QrCode])]
     pub formats: Prop<Vec<BarcodeFormat>>,
+    /// Whether the camera's light is on (default false), for codes in the
+    /// dark. It lights while the camera runs, on a camera that has one:
+    /// `onReady` tells whether it does (front cameras seldom do); without
+    /// one it is left unlit, and nothing else changes.
+    #[prop(default = false)]
+    pub torch: Prop<bool>,
+    /// How far the camera zooms in (default 1, none): 2 shows the middle
+    /// half of the field, larger, for small or far codes. It goes no
+    /// further than the camera does (`onReady`'s `maxZoom`), nor below 1.
+    #[prop(default = 1.0)]
+    pub zoom: Prop<f32>,
+    /// Which camera scans (default `"back"`): `"front"` faces the user,
+    /// its preview a mirror image, codes placed where it shows them. A
+    /// change starts the camera anew (`onReady` again, every code new).
+    /// A device without that camera reports
+    /// `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` until it changes back.
+    #[prop(default = CameraFacing::Back)]
+    pub facing: Prop<CameraFacing>,
+    /// Whether a tap on the camera focuses where it lands (default true),
+    /// for a few seconds, then the camera focuses on its own again. Taps
+    /// on the app's views over the camera stay theirs; a paused view
+    /// focuses nothing.
+    #[prop(default = true)]
+    pub tap_to_focus: Prop<bool>,
     /// What screen readers say of the camera (`"Camera viewfinder"`).
     pub accessibility_label: Prop<Option<SharedString>>,
     /// The app's views over the camera, laid out by the view's `class` as
@@ -154,8 +181,13 @@ pub enum ScannerViewEvent {
     /// the background, after an error), and for a camera started while
     /// paused once the pause ends. Until the first, the view shows no
     /// picture: an app shows its own placeholder, and brings in what it
-    /// draws over the camera here.
-    Ready,
+    /// draws over the camera here, and the controls the camera allows.
+    Ready {
+        /// Whether the camera has a light `torch` turns on.
+        torch: bool,
+        /// How far it zooms in (`zoom`'s most), 1 when it does not.
+        max_zoom: f32,
+    },
     /// The view holds a frame (`paused`): all the codes in it, none
     /// perhaps, placed where the held frame shows them; none when the view
     /// had no frame to hold. Told once for each pause, whether the camera
@@ -245,6 +277,10 @@ fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surfac
         active,
         paused,
         formats,
+        torch,
+        zoom,
+        facing,
+        tap_to_focus,
         accessibility_label,
         ..
     } = *props;
@@ -275,6 +311,10 @@ fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surfac
         .prop("paused", move || JsonValue::Bool(paused.get()))
         .prop("formats", move || wire::formats_json(&formats.get()))
         .prop("scanArea", move || wire::region_json(region.get()))
+        .prop("torch", move || JsonValue::Bool(torch.get()))
+        .prop("zoom", move || wire::zoom_json(zoom.get()))
+        .prop("facing", move || wire::facing_json(facing.get()))
+        .prop("tapToFocus", move || JsonValue::Bool(tap_to_focus.get()))
         .accessible(true)
         .optional_label(move || accessibility_label.get())
         .on_native_event(move |event: &NativeEvent| match &*event.name {
@@ -290,7 +330,10 @@ fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surfac
             "pausedLayout" => cx.emit(ScannerViewEvent::PausedLayout {
                 codes: wire::codes_of(&event.data),
             }),
-            "ready" => cx.emit(ScannerViewEvent::Ready),
+            "ready" => {
+                let (torch, max_zoom) = wire::ready_of(&event.data);
+                cx.emit(ScannerViewEvent::Ready { torch, max_zoom });
+            }
             "error" => cx.emit(ScannerViewEvent::Error {
                 code: wire::text(&event.data, "code"),
                 message: wire::text(&event.data, "message"),

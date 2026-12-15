@@ -12,7 +12,12 @@
 //! - `fail` `[code, message?]`: the running cameras stop with an error.
 //! - `access` `[state]`: what `Scanner.access()` says from now on.
 //! - `answer` `[state]`: what the user answers when asked.
-//! - `views` `[]`: each view's camera, `{ running, paused, formats }`.
+//! - `device` `[{ torch?, maxZoom?, front? }]`: what the device's cameras
+//!   can do from the next start on: whether the back one has a light
+//!   (true), how far they zoom (4), whether there is a front one (true).
+//! - `views` `[]`: each view's camera, `{ running, paused, formats, torch,
+//!   zoom, facing, tapToFocus }`: `torch` whether its light is on, `zoom`
+//!   how far it zooms, as the camera does it.
 //!
 //! The README's "Testing" section documents them for apps.
 
@@ -27,6 +32,7 @@ use nsh_core::{JsonValue, element::codes, fake::Fake, platform::Lifecycle, prelu
 
 use crate::{
     decode::DetectedBarcode,
+    facing::CameraFacing,
     format::BarcodeFormat,
     geometry::{Rect, Region},
     module::CameraAccess,
@@ -58,6 +64,8 @@ struct Camera {
     access: CameraAccess,
     /// What the user answers when asked.
     answer: CameraAccess,
+    /// What the device's cameras can do.
+    device: Device,
     /// What the camera sees.
     in_view: Vec<InView>,
     /// The scanner views of the app, in the order they were made.
@@ -70,9 +78,31 @@ impl Default for Camera {
         Self {
             access: CameraAccess::Granted,
             answer: CameraAccess::Granted,
+            device: Device::default(),
             in_view: Vec::new(),
             views: Vec::new(),
             next_view: 0,
+        }
+    }
+}
+
+/// What the device's cameras can do.
+#[derive(Clone, Copy)]
+struct Device {
+    /// Whether the back camera has a light (the front one has none).
+    torch: bool,
+    /// How far the cameras zoom in.
+    max_zoom: f32,
+    /// Whether there is a front camera.
+    front: bool,
+}
+
+impl Default for Device {
+    fn default() -> Self {
+        Self {
+            torch: true,
+            max_zoom: 4.0,
+            front: true,
         }
     }
 }
@@ -101,6 +131,12 @@ struct Status {
     formats: Vec<BarcodeFormat>,
     /// How many codes the pause holds.
     held: usize,
+    /// Whether the camera's light is on.
+    torch: bool,
+    /// How far the camera zooms in.
+    zoom: f32,
+    facing: CameraFacing,
+    tap_to_focus: bool,
 }
 
 #[derive(Default)]
@@ -162,6 +198,10 @@ impl FakeCamera {
         if let Some(link) = self.camera().views.iter_mut().find(|link| link.id == id) {
             link.status = status;
         }
+    }
+
+    fn device(&self) -> Device {
+        self.camera().device
     }
 
     fn in_view(&self) -> Vec<InView> {
@@ -226,6 +266,7 @@ impl Fake for FakeCamera {
             }
             "access" => self.camera().access = access_of(args)?,
             "answer" => self.camera().answer = access_of(args)?,
+            "device" => self.camera().device = device_of(args.first())?,
             "views" => {
                 return Ok(self
                     .camera()
@@ -236,6 +277,10 @@ impl Fake for FakeCamera {
                             ("running", JsonValue::Bool(link.status.running)),
                             ("paused", JsonValue::Bool(link.status.paused)),
                             ("formats", wire::formats_json(&link.status.formats)),
+                            ("torch", JsonValue::Bool(link.status.torch)),
+                            ("zoom", wire::zoom_json(link.status.zoom)),
+                            ("facing", wire::facing_json(link.status.facing)),
+                            ("tapToFocus", JsonValue::Bool(link.status.tap_to_focus)),
                         ])
                     })
                     .collect());
@@ -243,7 +288,7 @@ impl Fake for FakeCamera {
             _ => {
                 return Err(format!(
                     "the fake {NAME:?} has no method {method:?} (show, layout, fail, access, answer, \
-                     views)"
+                     device, views)"
                 ));
             }
         }
@@ -268,6 +313,34 @@ fn access_of(args: &[JsonValue]) -> Result<CameraAccess, String> {
             "no access {other:?} (granted, notDetermined, denied, unavailable)"
         )),
     }
+}
+
+/// What the test says the device's cameras can do: what it leaves out as
+/// a phone's are (a light on the back, a zoom to 4, a front camera).
+fn device_of(arg: Option<&JsonValue>) -> Result<Device, String> {
+    let Some(json) = arg.filter(|json| json.is_object()) else {
+        return Err("the device must be an object: { torch?, maxZoom?, front? }".into());
+    };
+    let mut device = Device::default();
+    let flag = |name: &str, default: bool| match json.get(name) {
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| format!("the device's {name} must be a boolean")),
+    };
+    device.torch = flag("torch", device.torch)?;
+    device.front = flag("front", device.front)?;
+    match json.get("maxZoom") {
+        None | Some(JsonValue::Null) => {}
+        Some(value) => {
+            device.max_zoom = value
+                .as_f64()
+                .map(|zoom| zoom as f32)
+                .filter(|zoom| *zoom >= 1.0)
+                .ok_or("the device's maxZoom must be a number of 1 or more")?;
+        }
+    }
+    Ok(device)
 }
 
 /// The codes a test gives, as `onScan` gives them: a `rawValue`; a
@@ -329,6 +402,10 @@ pub(crate) fn view_camera(
         active,
         paused,
         formats,
+        torch,
+        zoom,
+        facing,
+        tap_to_focus,
         accessibility_label,
         ..
     } = *props;
@@ -338,9 +415,15 @@ pub(crate) fn view_camera(
         id,
         cx,
         formats,
+        torch,
+        zoom,
+        tap_to_focus,
         region,
         size,
-        state: stored(State::default()),
+        state: stored(State {
+            facing: facing.get_untracked(),
+            ..State::default()
+        }),
     };
     {
         let camera = camera.clone();
@@ -367,8 +450,16 @@ pub(crate) fn view_camera(
     {
         let camera = camera.clone();
         effect(move || {
-            let _ = formats.get();
+            let _ = (formats.get(), torch.get(), zoom.get(), tap_to_focus.get());
             camera.report();
+        });
+    }
+    {
+        let camera = camera.clone();
+        effect(move || {
+            let facing = facing.get();
+            let camera = camera.clone();
+            spawn(async move { camera.turn(facing) });
         });
     }
     spawn(async move {
@@ -392,6 +483,9 @@ struct ViewCamera {
     id: u64,
     cx: Scope<ScannerViewEvent>,
     formats: Prop<Vec<BarcodeFormat>>,
+    torch: Prop<bool>,
+    zoom: Prop<f32>,
+    tap_to_focus: Prop<bool>,
     region: Signal<Region>,
     size: Signal<(f32, f32)>,
     state: Stored<State>,
@@ -399,7 +493,12 @@ struct ViewCamera {
 
 #[derive(Default)]
 struct State {
+    /// The view runs the camera (`active`, the app in the foreground),
+    /// whether it started or not.
+    wanted: bool,
     running: bool,
+    /// The camera the view scans with, or last asked for.
+    facing: CameraFacing,
     paused: bool,
     /// The camera started while paused: ready once the pause ends.
     ready_due: bool,
@@ -423,21 +522,59 @@ impl ViewCamera {
 
     fn report(&self) {
         let formats = self.formats.get_untracked();
+        let device = self.fake.device();
+        let torch = self.torch.get_untracked();
+        let zoom = self.zoom.get_untracked();
+        let tap_to_focus = self.tap_to_focus.get_untracked();
         let status = self.state.with(|state| Status {
             running: state.running,
             paused: state.paused,
             formats,
             held: state.held.len(),
+            torch: torch && state.running && state.facing == CameraFacing::Back && device.torch,
+            zoom: if zoom.is_finite() {
+                zoom.clamp(1.0, device.max_zoom)
+            } else {
+                1.0
+            },
+            facing: state.facing,
+            tap_to_focus,
         });
         self.fake.report(self.id, status);
+    }
+
+    /// The view scans with the camera `facing`: a running camera starts
+    /// again with it.
+    fn turn(&self, facing: CameraFacing) {
+        let restart = self.state.with(|state| {
+            let changed = state.facing != facing;
+            state.facing = facing;
+            changed && state.wanted
+        });
+        if restart {
+            self.state.with(|state| state.running = false);
+            self.run(true);
+        } else {
+            self.report();
+        }
     }
 
     /// The camera starts (`running`), as the user lets it, or stops; a
     /// start reads every code in view anew.
     fn run(&self, running: bool) {
+        self.state.with(|state| state.wanted = running);
         if !running {
             self.state.with(|state| state.running = false);
             self.report();
+            return;
+        }
+        let device = self.fake.device();
+        if self.state.with(|state| state.facing) == CameraFacing::Front && !device.front {
+            self.report();
+            self.emit(ScannerViewEvent::Error {
+                code: codes::UNAVAILABLE.into(),
+                message: "this device has no front camera".into(),
+            });
             return;
         }
         let refused = match self.fake.ask() {
@@ -462,7 +599,7 @@ impl ViewCamera {
         });
         self.report();
         if ready {
-            self.emit(ScannerViewEvent::Ready);
+            self.emit(self.ready());
         }
         self.look();
     }
@@ -550,9 +687,19 @@ impl ViewCamera {
             due
         });
         if ready {
-            self.emit(ScannerViewEvent::Ready);
+            self.emit(self.ready());
         }
         self.look();
+    }
+
+    /// `onReady`'s event: what the camera the view scans with can do.
+    fn ready(&self) -> ScannerViewEvent {
+        let device = self.fake.device();
+        let back = self.state.with(|state| state.facing) == CameraFacing::Back;
+        ScannerViewEvent::Ready {
+            torch: back && device.torch,
+            max_zoom: device.max_zoom,
+        }
     }
 
     fn obey(&self, command: Command) {

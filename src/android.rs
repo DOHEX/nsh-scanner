@@ -2,8 +2,8 @@
 //!
 //! The camera is the crate's Java library (`android/java`, packaged as
 //! `android/nsh-scanner.jar` through `[package.metadata.nsh.android]`):
-//! `nsh.scanner.ScannerCamera`, one per element, shows the back camera's
-//! preview in a `TextureView` and hands each frame's planes to [`frame`],
+//! `nsh.scanner.ScannerCamera`, one per element, shows the back or front
+//! camera's preview in a `TextureView` and hands each frame's planes to [`frame`],
 //! a native method this module registers on the class, which offers them
 //! to the element's [`Pipeline`], and tells it how the view shows them
 //! ([`view_changed`]); the picture of the frame a pause holds goes back to
@@ -30,7 +30,7 @@ use nsh::{
     jni::{
         JNIEnv, NativeMethod,
         objects::{GlobalRef, JByteBuffer, JClass, JObject, JString, JValue},
-        sys::{jfloat, jint, jlong, jobject},
+        sys::{jboolean, jfloat, jint, jlong, jobject},
     },
     permissions::{self, Permission, PermissionError},
     proxy::{self, Proxy},
@@ -38,6 +38,7 @@ use nsh::{
 use nsh_core::JsonValue;
 
 use crate::{
+    facing::CameraFacing,
     image::{LumaImage, Rotation},
     module::CameraAccess,
     picture::Chroma,
@@ -109,7 +110,7 @@ impl Scanner {
             &[
                 NativeMethod {
                     name: "frame".into(),
-                    sig: "(JLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIIIIFF)V"
+                    sig: "(JLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIIIIFFZ)V"
                         .into(),
                     fn_ptr: frame as *mut c_void,
                 },
@@ -247,6 +248,20 @@ impl Scanner {
         self.set_running(env, false);
     }
 
+    /// Hands the camera one of the element's controls, `what` for the log.
+    fn tell(
+        &self,
+        env: &mut JNIEnv<'_>,
+        method: &str,
+        sig: &str,
+        value: JValue<'_, '_>,
+        what: &str,
+    ) {
+        if let Err(error) = env.call_method(&self.camera, method, sig, &[value]) {
+            log::error!("nsh-scanner: the camera's {what} was not set: {error}");
+        }
+    }
+
     fn set_running(&self, env: &mut JNIEnv<'_>, on: bool) {
         if let Err(error) = env.call_method(
             &self.camera,
@@ -300,6 +315,34 @@ impl NativeComponent for Scanner {
                 self.config.scan_area = wire::region_of(value);
                 self.pipeline.configure(self.config.clone());
             }
+            "torch" => {
+                let on = value.and_then(JsonValue::as_bool).unwrap_or(false);
+                self.tell(env, "setTorch", "(Z)V", JValue::Bool(on.into()), "torch");
+            }
+            "zoom" => {
+                let ratio = value.and_then(JsonValue::as_f64).unwrap_or(1.0) as f32;
+                self.tell(env, "setZoom", "(F)V", JValue::Float(ratio), "zoom");
+            }
+            "facing" => {
+                let front = wire::facing_of(value) == CameraFacing::Front;
+                self.tell(
+                    env,
+                    "setFacing",
+                    "(Z)V",
+                    JValue::Bool(front.into()),
+                    "facing",
+                );
+            }
+            "tapToFocus" => {
+                let on = value.and_then(JsonValue::as_bool).unwrap_or(true);
+                self.tell(
+                    env,
+                    "setTapToFocus",
+                    "(Z)V",
+                    JValue::Bool(on.into()),
+                    "tap to focus",
+                );
+            }
             _ => {}
         }
     }
@@ -316,7 +359,8 @@ impl NativeComponent for Scanner {
 /// `ScannerCamera.frame`: a frame's planes, which Java closes once this
 /// returns: its luminance (`luma`, rows `row_stride` bytes apart) and
 /// chroma (`u` and `v`, samples `chroma_pixel_stride` bytes apart in rows
-/// `chroma_row_stride` apart). Never unwinds into Java.
+/// `chroma_row_stride` apart); the view shows it left for right if
+/// `mirrored`. Never unwinds into Java.
 extern "system" fn frame(
     env: JNIEnv<'_>,
     _class: JClass<'_>,
@@ -332,6 +376,7 @@ extern "system" fn frame(
     rotation: jint,
     view_width: jfloat,
     view_height: jfloat,
+    mirrored: jboolean,
 ) {
     let read = panic::catch_unwind(AssertUnwindSafe(|| {
         let Some(feeder) = feeders().get(&handle).cloned() else {
@@ -367,6 +412,7 @@ extern "system" fn frame(
                     &image.rotated(Rotation::clockwise(rotation)),
                     chroma,
                     (view_width, view_height),
+                    mirrored != 0,
                 );
             }
             Err(error) => log::warn!("nsh-scanner: a frame was not read: {error}"),

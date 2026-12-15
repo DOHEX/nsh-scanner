@@ -25,6 +25,7 @@ views, so the scanner fits your app's design instead of the other way round.
   to draw highlights over.
 - **Scan area**: a `ScanArea` limits reading to part of the view (faster) and can draw a mask outside it.
 - **Pause and hold a frame** while you show a result; every code in view is reported again when you go on.
+- **Camera controls**: torch, zoom, the front camera, and tap to focus.
 - **Each code reported once** while it stays in view, so you get no flood of duplicate events.
 - **Camera permission helpers**: `Scanner.available()`, `access()` and `requestAccess()`.
 - **Headless testing**: under `nsh test` a fake camera lets tests show the scanner codes.
@@ -94,12 +95,16 @@ on the sides where the element is narrower.
 | `active` | `true` | Whether the camera runs. It also stops while the app is in the background and restarts when it comes back. |
 | `paused` | `false` | Hold a frame and stop reading. See [Pausing](#pausing). |
 | `formats` | `["qr_code"]` | The formats to read. Each extra format costs time on every frame. |
+| `torch` | `false` | Light the camera's torch while it runs. Does nothing on a camera without one; `onReady` tells. |
+| `zoom` | `1` | How far to zoom in: `2` shows the middle half. Kept between 1 and the `maxZoom` that `onReady` tells. |
+| `facing` | `"back"` | Which camera: `"back"` or `"front"`. Changing it restarts the camera. See [Camera controls](#camera-controls). |
+| `tapToFocus` | `true` | A tap on the camera focuses there for a few seconds. Taps on your views over it stay theirs. |
 | `accessibilityLabel` | | What screen readers say for the camera. |
 | `children` | | Your views over the camera. A `ScanArea` among them sets the part that is read. |
 
 | Event | Data | When |
 |---|---|---|
-| `onReady` | | The preview shows its first frame, once per camera start. The view shows no picture before this, so bring in your overlay here. |
+| `onReady` | `{ torch, maxZoom }` | The preview shows its first frame, once per camera start. The view shows no picture before this, so bring in your overlay here. `torch` is whether this camera has a torch, `maxZoom` how far it zooms (1: not at all). |
 | `onScan` | `{ codes }` | New codes came into view. |
 | `onPaused` | `{ codes }` | The view now holds a frame. `codes` are all the codes in it (maybe none). Once per pause. |
 | `onPausedLayout` | `{ codes }` | While paused, the view rotated or resized: the same codes at their new places. Not sent if `onPaused` had none. |
@@ -115,10 +120,10 @@ camera that starts while paused sends `onReady` when the pause ends.
 | `EACCES` | The user refused the camera. Only the system settings can change that. |
 | `EBUSY` | Another app is using the camera. |
 | `EIO` | The camera failed. |
-| `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` | There is no camera to scan with on this platform. |
+| `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` | There is no camera to scan with on this platform, or none facing the way `facing` asks. |
 
 Later releases may add codes, so give your branch a default. After an error the camera tries again when `active`
-turns true again or the app comes back from the background.
+turns true again, `facing` changes, or the app comes back from the background.
 
 **Formats** use the names of the web's `BarcodeDetector`: `qr_code`, `aztec`, `data_matrix`, `pdf417`, `code_128`,
 `code_39`, `code_93`, `codabar`, `ean_13`, `ean_8`, `itf`, `upc_a`, `upc_e`.
@@ -137,6 +142,44 @@ interface DetectedBarcode {
 A 2D code's `points` are its four corners however it is turned, in perspective too, so joining them in order draws
 its outline. A linear code's `points` are the two ends of the line read across it, so its `boundingBox` has no
 height: give its highlight a minimum size.
+
+### Camera controls
+
+`torch`, `zoom` and `facing` are yours to show buttons for, since only you know where they fit. Show them when
+`onReady` says the camera has them: a torch button when `torch` is true, a zoom control up to `maxZoom`.
+
+```tsx
+const light = signal(false);
+const canLight = signal(false);
+const front = signal(false);
+
+<ScannerView
+  class="flex-1"
+  torch={light()}
+  facing={front() ? "front" : "back"}
+  onReady={({ torch }) => canLight.set(torch)}
+  onScan={({ codes }) => show(codes[0])}
+>
+  <If when={canLight()}>
+    <Button class="absolute bottom-8 left-8" onPress={() => light.set(!light())}>
+      <Text class="text-white">{light() ? "Light off" : "Light on"}</Text>
+    </Button>
+  </If>
+  <Button class="absolute bottom-8 right-8" onPress={() => front.set(!front())}>
+    <Text class="text-white">Switch camera</Text>
+  </Button>
+</ScannerView>;
+```
+
+- **Torch**: it lights only while the camera runs, and only on a camera that has one. Most front cameras have none,
+  so `onReady` tells `torch: false` for them.
+- **Zoom** is applied to the live preview and to what is read, so small or distant codes read better zoomed in.
+- **The front camera** shows a mirror image, as a selfie camera does. Codes are still read the right way round, and
+  their `boundingBox` and `points` are where the mirror image shows them, so highlights line up. A device without a
+  front camera sends `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`; setting `facing` back to `"back"` starts
+  the back camera.
+- **Tap to focus** holds the focus (and exposure, where the camera can) on the tapped spot for 4 seconds, then the
+  camera focuses on its own again. Taps do nothing while paused, or on a camera that cannot focus on a spot.
 
 ### `ScanArea`
 
@@ -244,7 +287,8 @@ await app.waitFor("https://nsh.dev");
 | `fail` | `[code, message?]` | Running cameras stop with `onError`. They restart when `active` turns true again or the app returns from the background. Fails if no camera runs. |
 | `access` | `[access]` | What `Scanner.access()` returns from now on (`"granted"` at first). A view starting while `"denied"` reports `EACCES`; while `"unavailable"`, `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, and `available()` is false. |
 | `answer` | `[access]` | What the user answers when asked (`"granted"` at first), by `requestAccess()` or by a view starting while `"notDetermined"`. |
-| `views` | `[]` | Each `ScannerView`, in creation order: `{ running, paused, formats }`. |
+| `device` | `[{ torch?, maxZoom?, front? }]` | What the camera can do from its next start: whether the back camera has a torch (`true` at first), how far it zooms (`4`), whether there is a front camera (`true`). `onReady` tells the view's. |
+| `views` | `[]` | Each `ScannerView`, in creation order: `{ running, paused, formats, torch, zoom, facing, tapToFocus }`. `torch` is whether the light is on: asked for, running, on the back camera, which has one. `zoom` is as the camera uses it, within its `maxZoom`. |
 
 The fake behaves like a device: a pause holds what the camera saw last and reports its codes, every code in view is
 new after a pause or a start, and each start sends `onReady`. It keeps no time, so a code leaves view only when a

@@ -1,8 +1,9 @@
 # TSX sets only what the product decides
 
 A prop is offered to TSX only when its value depends on the product (`active`, `paused`, `formats`, the scan area,
-later `torch`, `zoom` and `facing`); what depends on the device or the decoder is the library's (resolution, frame
-rate, focus, exposure, the decoding effort, how long a code must be gone to be new, how many codes a frame reads).
+`torch`, `zoom`, `facing` and whether a tap focuses: [0009](0009-camera-controls.md)); what depends on the device or
+the decoder is the library's (resolution, frame rate, how the camera focuses and exposes, the decoding effort, how
+long a code must be gone to be new, how many codes a frame reads).
 Adding an optional prop later breaks nothing, removing one breaks apps, so the list starts short. Rust callers who
 need more use `Decoder` and `DecoderOptions` directly.
 

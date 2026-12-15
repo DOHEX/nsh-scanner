@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.graphics.ImageFormat;
 import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
@@ -27,9 +28,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import nsh.scanner.ScannerCamera;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
- * {@link ScannerCamera} on a device: its choices (the turn of frames, the sizes, the focus, the errors' codes), how
+ * {@link ScannerCamera} on a device: its choices (the turn of frames, the sizes, the focus, the errors' codes, the
+ * zoom and the area a tap focuses on), how
  * its preview and the frame held cover the view, the frame held through pauses, and the camera itself, which opens,
  * tells it is ready, hands Rust frames as Rust reads them, stops them while paused, and closes. The last needs a back
  * camera, which an emulator has with {@code -camera-back emulated}.
@@ -80,6 +84,68 @@ public final class ScannerCameraTest {
             Peek.set(camera, "displayRotation", c[1]);
             equal(c[2], Peek.call(camera, "rotation"), "the turn of a sensor at " + c[0] + "° on a display at " + c[1] + "°");
         }
+    }
+
+    public void frontFramesTurnByTheSensorAndTheDisplay() {
+        // The front camera faces the other way: its frames turn with the display, not against it.
+        int[][] cases = {{270, 0, 270}, {270, 90, 0}, {270, 180, 90}, {270, 270, 180}, {90, 0, 90}, {90, 90, 180}};
+        Peek.set(camera, "mirrored", true);
+        for (int[] c : cases) {
+            Peek.set(camera, "sensorOrientation", c[0]);
+            Peek.set(camera, "displayRotation", c[1]);
+            equal(c[2], Peek.call(camera, "rotation"), "the front turn of a sensor at " + c[0] + "° on a display at " + c[1] + "°");
+        }
+    }
+
+    public void zoomStaysWithinWhatTheCameraGoes() {
+        near(1, zoom(0.5f, 4), 0, "a zoom below 1");
+        near(2.5f, zoom(2.5f, 4), 0, "a zoom the camera has");
+        near(4, zoom(10, 4), 0, "a zoom past the camera's");
+        near(1, zoom(Float.NaN, 4), 0, "a zoom that is not a number");
+        equal(new Rect(1000, 750, 3000, 2250), Peek.call(ScannerCamera.class, "crop", new Rect(0, 0, 4000, 3000), 2f), "the crop of a zoom of 2");
+        equal(new Rect(8, 6, 4008, 3006), Peek.call(ScannerCamera.class, "crop", new Rect(8, 6, 4008, 3006), 1f), "the crop of no zoom");
+    }
+
+    public void aTapFocusesOnItsPartOfTheSensor() {
+        Rect sensor = new Rect(0, 0, 4000, 3000);
+        // Frames of the sensor's ratio: a square 15% of its height, around the point.
+        equal(new Rect(1775, 1275, 2225, 1725), area(sensor, 640, 480, 0.5f, 0.5f), "the middle of 4:3 frames");
+        equal(new Rect(0, 0, 450, 450), area(sensor, 640, 480, 0, 0), "a corner, kept within the sensor");
+        equal(new Rect(3550, 2550, 4000, 3000), area(sensor, 640, 480, 1, 1), "the other corner");
+        // 16:9 frames show the middle band of the field: 2250 high from 475.
+        equal(new Rect(1931, 1431, 2269, 1769), area(new Rect(100, 100, 4100, 3100), 1280, 720, 0.5f, 0.5f), "the middle of 16:9 frames");
+        equal(new Rect(100, 1431, 438, 1769), area(new Rect(100, 100, 4100, 3100), 1280, 720, 0, 0.5f), "the left of 16:9 frames");
+    }
+
+    /** A tap's point in the view: where the frame held shows it, mirrored or not, in the frame as stored. */
+    public void aTapsPointIsWhereTheViewShowsIt() {
+        int[] turns = {0, 90, 180, 270};
+        for (int turn : turns) {
+            for (boolean mirrored : new boolean[] {false, true}) {
+                String name = "a frame turned " + turn + "°" + (mirrored ? ", mirrored" : "") + ": ";
+                Matrix shown = (Matrix) Peek.call(ScannerCamera.class, "shown", (float) WIDTH, (float) HEIGHT, 640f, 480f, turn, mirrored);
+                Matrix plain = (Matrix) Peek.call(ScannerCamera.class, "shown", (float) WIDTH, (float) HEIGHT, 640f, 480f, turn, false);
+                float[][] points = {{320, 240}, {200, 300}, {500, 100}};
+                for (float[] point : points) {
+                    float[] at = map(shown, point[0], point[1]);
+                    float[] unmirrored = map(plain, point[0], point[1]);
+                    near(mirrored ? WIDTH - unmirrored[0] : unmirrored[0], at[0], 0.5f, name + "x of the point shown");
+                    near(unmirrored[1], at[1], 0.5f, name + "y of the point shown");
+                    float[] back = (float[]) Peek.call(ScannerCamera.class, "stored", at[0], at[1], (float) WIDTH, (float) HEIGHT, 640, 480, turn, mirrored);
+                    near(point[0] / 640f, back[0], 0.001f, name + "x of the tap in the frame");
+                    near(point[1] / 480f, back[1], 0.001f, name + "y of the tap in the frame");
+                }
+            }
+        }
+    }
+
+    public void readyTellsWhatTheCameraCan() throws JSONException {
+        JSONObject ready = new JSONObject((String) Peek.call(ScannerCamera.class, "ready", true, 4.5f));
+        equal(true, ready.getBoolean("torch"), "the torch told");
+        near(4.5f, (float) ready.getDouble("maxZoom"), 0.001f, "the zoom told");
+        ready = new JSONObject((String) Peek.call(ScannerCamera.class, "ready", false, 1f));
+        equal(false, ready.getBoolean("torch"), "no torch told");
+        near(1, (float) ready.getDouble("maxZoom"), 0.001f, "no zoom told");
     }
 
     public void focusIsContinuousWhenTheCameraCanBe() {
@@ -136,13 +202,19 @@ public final class ScannerCameraTest {
         showHeld(1, 1280, 720);
         waitFor("the frame held to show", UI_TIMEOUT, () -> still().getVisibility() == View.VISIBLE && still().getWidth() == WIDTH);
         float density = activity.getResources().getDisplayMetrics().density;
-        int[][] cases = {{90, 0}, {90, 90}, {90, 180}, {90, 270}, {270, 0}, {270, 90}, {270, 270}, {0, 0}, {0, 90}, {180, 90}};
+        int[][] cases = {
+            {90, 0, 0}, {90, 90, 0}, {90, 180, 0}, {90, 270, 0}, {270, 0, 0}, {270, 90, 0}, {270, 270, 0}, {0, 0, 0}, {0, 90, 0}, {180, 90, 0},
+            // The front camera's: its preview is a mirror image.
+            {270, 0, 1}, {270, 90, 1}, {270, 180, 1}, {270, 270, 1}, {90, 90, 1},
+        };
         for (int[] c : cases) {
             int sensor = c[0];
             int display = c[1];
-            String name = "a sensor at " + sensor + "° on a display at " + display + "°: ";
+            boolean front = c[2] == 1;
+            String name = (front ? "a front " : "a ") + "sensor at " + sensor + "° on a display at " + display + "°: ";
             Matrix[] matrices = new Matrix[2];
             onMain(() -> {
+                Peek.set(camera, "mirrored", front);
                 Peek.set(camera, "previewSize", new Size(1280, 720));
                 Peek.set(camera, "sensorOrientation", sensor);
                 Peek.set(camera, "displayRotation", display);
@@ -199,9 +271,24 @@ public final class ScannerCameraTest {
             }
             near(top[0], stored[0], 1, name + "x of the natural top in the frame held");
             near(top[1], stored[1], 1, name + "y of the natural top in the frame held");
+            if (front) {
+                // The natural left of the frame, as the camera's framework mirrors it: on the natural right.
+                float[] right = map(matrices[0], WIDTH, HEIGHT / 2f);
+                float[] left;
+                switch (sensor) {
+                    case 90:
+                        left = map(matrices[1], 640, 720);
+                        break;
+                    default:
+                        left = map(matrices[1], 640, 0);
+                }
+                near(right[0], left[0], 1, name + "x of the natural left in the mirrored frame held");
+                near(right[1], left[1], 1, name + "y of the natural left in the mirrored frame held");
+            }
 
             Natives.ViewChange told = Natives.viewChange();
-            equal((sensor - display + 360) % 360, told.rotation, name + "the turn Rust is told");
+            int turn = front ? (sensor + display) % 360 : (sensor - display + 360) % 360;
+            equal(turn, told.rotation, name + "the turn Rust is told");
             near(WIDTH / density, told.viewWidth, 0.01f, name + "the view's width Rust is told, in dp");
             near(HEIGHT / density, told.viewHeight, 0.01f, name + "the view's height Rust is told, in dp");
         }
@@ -294,6 +381,23 @@ public final class ScannerCameraTest {
         near(WIDTH / density, frame.viewWidth, 0.01f, "the view's width with the frame, " + frame);
         near(HEIGHT / density, frame.viewHeight, 0.01f, "the view's height with the frame, " + frame);
         equal(frame.rotation, Natives.viewChange().rotation, "the turn the view told");
+        equal(false, frame.mirrored, "the back camera's frame mirrored, " + frame);
+        String ready = readyTold();
+        try {
+            JSONObject can = new JSONObject(ready);
+            check(can.has("torch") && can.getDouble("maxZoom") >= 1, "what the camera can, " + ready);
+        } catch (JSONException e) {
+            throw new AssertionError("what the camera can, " + ready, e);
+        }
+        // Its controls change the preview's request and nothing more: the frames go on.
+        onMain(() -> {
+            camera.setTorch(true);
+            camera.setZoom(2);
+            camera.setTorch(false);
+            camera.setZoom(1);
+        });
+        long controlled = Natives.frame().count;
+        waitFor("frames once the controls changed", CAMERA_TIMEOUT, () -> Natives.frame().count > controlled);
 
         onMain(() -> camera.setPaused(true, 1));
         long paused = framesSettled("paused");
@@ -343,6 +447,14 @@ public final class ScannerCameraTest {
         return settled;
     }
 
+    /** The data of the first {@code ready} told. */
+    private String readyTold() {
+        synchronized (events) {
+            for (String told : events) if (told.startsWith("ready ")) return told.substring("ready ".length());
+        }
+        throw new AssertionError("no ready told, of " + events);
+    }
+
     private int told(String event) {
         int count = 0;
         synchronized (events) {
@@ -362,6 +474,14 @@ public final class ScannerCameraTest {
 
     private static Object focus(int[] available) {
         return Peek.call(ScannerCamera.class, "focusMode", (Object) available);
+    }
+
+    private static float zoom(float wanted, float most) {
+        return (float) Peek.call(ScannerCamera.class, "zoomOf", wanted, most);
+    }
+
+    private static Rect area(Rect field, int frameWidth, int frameHeight, float u, float v) {
+        return (Rect) Peek.call(ScannerCamera.class, "focusArea", field, frameWidth, frameHeight, u, v);
     }
 
     private static Size largest(Size[] sizes, Size of) {

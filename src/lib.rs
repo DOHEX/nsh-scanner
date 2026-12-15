@@ -43,6 +43,7 @@
 //! ```
 
 mod decode;
+mod facing;
 mod fake;
 mod format;
 mod geometry;
@@ -64,6 +65,7 @@ use nsh_core::prelude::*;
 
 pub use crate::{
     decode::{Decoder, DecoderOptions, DetectedBarcode, Effort},
+    facing::CameraFacing,
     format::BarcodeFormat,
     geometry::{Point, Rect, Region},
     image::{ImageError, LumaImage, Rotation},

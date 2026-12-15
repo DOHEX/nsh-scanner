@@ -184,7 +184,8 @@ impl Window {
 }
 
 /// How an upright frame fills the view showing it, as a camera's preview
-/// does: scaled to cover the view, centered, its overflow cut off.
+/// does: scaled to cover the view, centered, its overflow cut off; and
+/// mirrored, left for right, as a front camera's preview shows it.
 #[cfg(any(target_os = "android", test))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Fill {
@@ -197,6 +198,8 @@ pub(crate) struct Fill {
     /// Where the frame's top-left corner is in the view (negative on the
     /// sides cut off).
     offset: (f32, f32),
+    /// Whether the view shows the frame left for right.
+    mirrored: bool,
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -218,16 +221,35 @@ impl Fill {
                 (view.0 - frame.0 * scale) / 2.0,
                 (view.1 - frame.1 * scale) / 2.0,
             ),
+            mirrored: false,
         })
+    }
+
+    /// The same fill, the view showing the frame left for right
+    /// (`mirrored`, a front camera's) or as it is.
+    pub(crate) fn mirrored(self, mirrored: bool) -> Self {
+        Self { mirrored, ..self }
+    }
+
+    /// Whether the view shows the frame left for right.
+    pub(crate) fn is_mirrored(&self) -> bool {
+        self.mirrored
     }
 
     /// `area` of the view (fractions of the view) as a region of the
     /// frame (fractions of the frame).
     pub(crate) fn region(&self, area: Region) -> Region {
+        // Centered, so a mirrored view mirrors the frame about its middle:
+        // the area's mirror image in the view is its place in the frame.
+        let x = if self.mirrored {
+            1.0 - area.x - area.width
+        } else {
+            area.x
+        };
         let to_frame =
             |at: f32, view: f32, offset: f32, frame: f32| (at * view - offset) / self.scale / frame;
         Region::new(
-            to_frame(area.x, self.view.0, self.offset.0, self.frame.0),
+            to_frame(x, self.view.0, self.offset.0, self.frame.0),
             to_frame(area.y, self.view.1, self.offset.1, self.frame.1),
             area.width * self.view.0 / self.scale / self.frame.0,
             area.height * self.view.1 / self.scale / self.frame.1,
@@ -236,8 +258,13 @@ impl Fill {
 
     /// A point of the frame's pixels as a point of the view.
     pub(crate) fn to_view(self, point: Point) -> Point {
+        let x = if self.mirrored {
+            self.frame.0 - point.x
+        } else {
+            point.x
+        };
         Point::new(
-            point.x * self.scale + self.offset.0,
+            x * self.scale + self.offset.0,
             point.y * self.scale + self.offset.1,
         )
     }
@@ -412,6 +439,46 @@ mod tests {
         assert!(
             (back.x - 100.0).abs() < 1e-3 && (back.y - 300.0).abs() < 1e-3,
             "{back:?}"
+        );
+    }
+
+    #[test]
+    fn a_mirrored_view_shows_the_frame_left_for_right() {
+        // A front camera's frame, 720 × 1280, cut at the top and bottom of
+        // a view 400 × 600, its preview a mirror image.
+        let plain = Fill::new((720, 1280), (400.0, 600.0)).unwrap();
+        let fill = plain.mirrored(true);
+        assert!(fill.is_mirrored() && !plain.is_mirrored());
+        // The frame's left edge is the view's right, rows unchanged.
+        let left = fill.to_view(Point::new(0.0, 640.0));
+        assert!(
+            (left.x - 400.0).abs() < 1e-3 && (left.y - 300.0).abs() < 1e-3,
+            "{left:?}"
+        );
+        let point = Point::new(180.0, 200.0);
+        let (shown, as_is) = (fill.to_view(point), plain.to_view(point));
+        assert!(
+            (shown.x - (400.0 - as_is.x)).abs() < 1e-3,
+            "{shown:?} {as_is:?}"
+        );
+        assert!((shown.y - as_is.y).abs() < 1e-3);
+
+        // The view's left quarter is the frame's right quarter, and its
+        // points map back where they were asked.
+        let area = Region::new(0.0, 0.25, 0.25, 0.5);
+        let region = fill.region(area);
+        assert!(
+            (region.x - 0.75).abs() < 1e-6 && (region.width - 0.25).abs() < 1e-6,
+            "{region:?}"
+        );
+        assert_eq!(region.y, plain.region(area).y);
+        let corner = fill.to_view(Point::new(
+            (region.x + region.width) * 720.0,
+            region.y * 1280.0,
+        ));
+        assert!(
+            (corner.x - 0.0).abs() < 1e-3 && (corner.y - 150.0).abs() < 1e-3,
+            "{corner:?}"
         );
     }
 

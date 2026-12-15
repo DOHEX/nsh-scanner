@@ -1,13 +1,16 @@
 //! What crosses between a [`ScannerView`](crate::ScannerView)'s element and
 //! its native component, as JSON: the props the element sends (`running`,
-//! `paused`, `formats`, `scanArea`) and the events the component emits (`ready`,
-//! `scan` and `paused` with their codes, `error` with a code and a message).
+//! `paused`, `formats`, `scanArea`, `torch`, `zoom`, `facing`,
+//! `tapToFocus`) and the events the component emits (`ready` with what the
+//! camera can do, `scan` and `paused` with their codes, `error` with a code
+//! and a message).
 
 use nsh_core::JsonValue;
 use serde_json::json;
 
 use crate::{
     decode::DetectedBarcode,
+    facing::CameraFacing,
     format::BarcodeFormat,
     geometry::{Point, Rect, Region},
 };
@@ -111,6 +114,49 @@ pub(crate) fn code_of(code: &JsonValue) -> Option<DetectedBarcode> {
     })
 }
 
+/// What a `ready` event tells of the camera that started: whether it has a
+/// torch, and how far it zooms; none and 1 when it says nothing.
+pub(crate) fn ready_of(data: &JsonValue) -> (bool, f32) {
+    let torch = data
+        .get("torch")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    let zoom = data
+        .get("maxZoom")
+        .and_then(JsonValue::as_f64)
+        .map_or(1.0, |zoom| zoom as f32);
+    (torch, if zoom >= 1.0 { zoom } else { 1.0 })
+}
+
+/// The data of a `ready` event: `{ torch, maxZoom }`.
+#[cfg(test)]
+pub(crate) fn ready_json(torch: bool, max_zoom: f32) -> JsonValue {
+    json!({ "torch": torch, "maxZoom": max_zoom })
+}
+
+/// A facing as the element sends it: its name.
+pub(crate) fn facing_json(facing: CameraFacing) -> JsonValue {
+    facing.name().into()
+}
+
+/// The facing the element sent; the back camera's when it sent none.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn facing_of(json: Option<&JsonValue>) -> CameraFacing {
+    json.and_then(JsonValue::as_str)
+        .and_then(CameraFacing::from_name)
+        .unwrap_or_default()
+}
+
+/// A zoom as the element sends it: 1 (none) for what is not a number of
+/// 1 or more.
+pub(crate) fn zoom_json(zoom: f32) -> JsonValue {
+    json!(if zoom >= 1.0 && zoom.is_finite() {
+        zoom
+    } else {
+        1.0
+    })
+}
+
 /// The data of an `error` event: `{ code, message }`.
 #[cfg(target_os = "android")]
 pub(crate) fn error_json(code: &str, message: &str) -> JsonValue {
@@ -169,6 +215,25 @@ mod tests {
         with_unknown.as_array_mut().unwrap().push(json!("maxicode"));
         assert_eq!(formats_of(Some(&with_unknown)), formats);
         assert!(formats_of(None).is_empty());
+    }
+
+    #[test]
+    fn the_camera_ready_tells_its_torch_and_zoom() {
+        assert_eq!(ready_of(&ready_json(true, 8.0)), (true, 8.0));
+        assert_eq!(ready_of(&json!({})), (false, 1.0));
+        assert_eq!(ready_of(&json!({ "maxZoom": 0.5 })), (false, 1.0));
+    }
+
+    #[test]
+    fn facings_and_zooms_cross_by_value() {
+        for facing in [CameraFacing::Back, CameraFacing::Front] {
+            assert_eq!(facing_of(Some(&facing_json(facing))), facing);
+        }
+        assert_eq!(facing_of(None), CameraFacing::Back);
+        assert_eq!(facing_of(Some(&json!("user"))), CameraFacing::Back);
+        assert_eq!(zoom_json(2.5), json!(2.5));
+        assert_eq!(zoom_json(0.5), json!(1.0));
+        assert_eq!(zoom_json(f32::NAN), json!(1.0));
     }
 
     #[test]

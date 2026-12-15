@@ -115,6 +115,9 @@ struct HeldCodes {
     stored: (u32, u32),
     /// The turn that stood the frame upright as it was read.
     rotation: Rotation,
+    /// Whether the view shows the frame left for right (a front
+    /// camera's), however it turns.
+    mirrored: bool,
     /// How the view showed the frame when the codes were last told.
     told: Shown,
 }
@@ -123,7 +126,8 @@ impl HeldCodes {
     /// The codes placed where the view shows them as `shown`; `None` in a
     /// view not laid out.
     fn placed(&self, shown: Shown) -> Option<Vec<DetectedBarcode>> {
-        let fill = Fill::new(shown.rotation.upright_size(self.stored), shown.view)?;
+        let fill = Fill::new(shown.rotation.upright_size(self.stored), shown.view)?
+            .mirrored(self.mirrored);
         let place = |point| fill.to_view(turned(point, self.stored, self.rotation, shown.rotation));
         Some(
             self.codes
@@ -392,21 +396,23 @@ impl Feeder {
         }
     }
 
-    /// Offers `image`, a frame shown filling a view of `view` points, with
-    /// its `chroma`: its scan area, upright, is what the decoder reads
-    /// next, and the frame is kept whole for a pause. A view not laid out
-    /// yet takes nothing, nor a paused one. False once the pipeline
-    /// stopped.
+    /// Offers `image`, a frame shown filling a view of `view` points, left
+    /// for right if `mirrored` (a front camera's), with its `chroma`: its
+    /// scan area, upright, is what the decoder reads next, and the frame is
+    /// kept whole for a pause. A view not laid out yet takes nothing, nor a
+    /// paused one. False once the pipeline stopped.
     pub(crate) fn offer(
         &self,
         image: &LumaImage<'_>,
         chroma: Option<Chroma<'_>>,
         view: (f32, f32),
+        mirrored: bool,
     ) -> bool {
         let Some(shared) = self.0.upgrade() else {
             return false;
         };
-        let Some(fill) = Fill::new(image.upright_size(), view) else {
+        let Some(fill) = Fill::new(image.upright_size(), view).map(|fill| fill.mirrored(mirrored))
+        else {
             return true;
         };
         let (scan_area, reads, session, mut pixels, mut picture) = {
@@ -578,6 +584,7 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                             codes: codes.clone(),
                             stored,
                             rotation: read_as.rotation,
+                            mirrored: fill.is_mirrored(),
                             told: read_as,
                         });
                         // The view turned since the frame was read: placed
@@ -827,7 +834,12 @@ mod tests {
         let quiet = || assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
 
         feeder.view_changed(Rotation::Clockwise90, (240.0, 240.0));
-        assert!(feeder.offer(&image.rotated(Rotation::Clockwise90), None, (240.0, 240.0)));
+        assert!(feeder.offer(
+            &image.rotated(Rotation::Clockwise90),
+            None,
+            (240.0, 240.0),
+            false
+        ));
         let Told::Scan(scanned) = next() else {
             panic!("a scan first");
         };
@@ -864,6 +876,85 @@ mod tests {
         quiet();
     }
 
+    /// A front camera's frames are read as the camera stores them, its
+    /// preview showing them left for right: codes are placed where the
+    /// mirror image shows them, when read live, held, and placed anew; and
+    /// a scan area on one side of the view reads that side of the mirror
+    /// image.
+    #[test]
+    fn a_mirrored_view_places_codes_where_its_mirror_image_shows_them() {
+        let (photo, text) = photo();
+        let image = LumaImage::new(photo.as_raw(), 240, 240).unwrap();
+        let read = |rotation| {
+            let options = DecoderOptions {
+                effort: Effort::Thorough,
+                ..DecoderOptions::default()
+            };
+            Decoder::new(options).decode(&image.rotated(rotation))
+        };
+        let mirror = |codes: Vec<DetectedBarcode>| -> Vec<DetectedBarcode> {
+            codes
+                .into_iter()
+                .map(|code| code.placed(|p| Point::new(240.0 - p.x, p.y)))
+                .collect()
+        };
+        let (tx, rx) = mpsc::channel();
+        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap());
+        let feeder = pipeline.feeder();
+        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        feeder.view_changed(Rotation::Upright, (240.0, 240.0));
+        assert!(feeder.offer(&image, None, (240.0, 240.0), true));
+        let Told::Scan(scanned) = next() else {
+            panic!("a scan first");
+        };
+        assert_eq!(values(&scanned), [text.as_str()]);
+        near(&scanned, &mirror(read(Rotation::Upright)));
+
+        pipeline.pause(true);
+        assert!(matches!(next(), Told::Still(..)));
+        let Told::Held(held) = next() else {
+            panic!("the codes held");
+        };
+        near(&held, &mirror(read(Rotation::Upright)));
+        // The display turned: still a mirror image, standing anew.
+        feeder.view_changed(Rotation::Clockwise90, (240.0, 240.0));
+        let Told::HeldLayout(turned) = next() else {
+            panic!("placed anew");
+        };
+        near(&turned, &mirror(read(Rotation::Clockwise90)));
+        pipeline.pause(false);
+
+        // The code on the left of a frame twice as wide, shown on the
+        // right of the mirror image: the right half of the view reads it,
+        // the left half does not.
+        let wide: Vec<u8> = photo
+            .as_raw()
+            .chunks(240)
+            .flat_map(|row| row.iter().copied().chain([255; 240]))
+            .collect();
+        let wide = LumaImage::new(&wide, 480, 240).unwrap();
+        for (area, reads) in [
+            (Region::new(0.5, 0.0, 0.5, 1.0), true),
+            (Region::new(0.0, 0.0, 0.5, 1.0), false),
+        ] {
+            pipeline.reset();
+            pipeline.configure(Config {
+                scan_area: area,
+                ..Config::default()
+            });
+            assert!(feeder.offer(&wide, None, (480.0, 240.0), true));
+            match rx.recv_timeout(Duration::from_millis(1500)) {
+                Ok(Told::Scan(codes)) => {
+                    assert!(reads, "{area:?} read {codes:?}");
+                    assert!(codes[0].bounding_box.x >= 240.0, "{codes:?}");
+                }
+                Ok(other) => panic!("{other:?}"),
+                Err(_) => assert!(!reads, "{area:?} read nothing"),
+            }
+        }
+    }
+
     #[test]
     fn frames_tell_the_codes_that_came_into_view_placed_in_the_view() {
         let (photo, text) = photo();
@@ -879,7 +970,7 @@ mod tests {
         });
         let feeder = pipeline.feeder();
         // A view half the frame's size: points are half its pixels.
-        assert!(feeder.offer(&image, None, (120.0, 120.0)));
+        assert!(feeder.offer(&image, None, (120.0, 120.0), false));
         let codes = told(&rx).unwrap();
         assert_eq!(values(&codes), [text.as_str()]);
         let halved: Vec<Point> = alone[0]
@@ -890,10 +981,10 @@ mod tests {
         assert_eq!(codes[0].points, halved);
 
         // Still in view: not told again, until the camera starts again.
-        assert!(feeder.offer(&image, None, (120.0, 120.0)));
+        assert!(feeder.offer(&image, None, (120.0, 120.0), false));
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
         pipeline.reset();
-        assert!(feeder.offer(&image, None, (120.0, 120.0)));
+        assert!(feeder.offer(&image, None, (120.0, 120.0), false));
         assert_eq!(values(&told(&rx).unwrap()), [text.as_str()]);
 
         // A scan area beside the code reads nothing.
@@ -902,12 +993,12 @@ mod tests {
             scan_area: Region::new(0.0, 0.0, 0.1, 0.1),
             ..Config::default()
         });
-        assert!(feeder.offer(&image, None, (120.0, 120.0)));
+        assert!(feeder.offer(&image, None, (120.0, 120.0), false));
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
 
         // Once stopped, offers are refused.
         drop(pipeline);
-        assert!(!feeder.offer(&image, None, (120.0, 120.0)));
+        assert!(!feeder.offer(&image, None, (120.0, 120.0), false));
     }
 
     /// A pause holds the frame the code was read in: its picture is told,
@@ -922,7 +1013,7 @@ mod tests {
         let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap());
         let feeder = pipeline.feeder();
         let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(feeder.offer(&image, None, (240.0, 240.0)));
+        assert!(feeder.offer(&image, None, (240.0, 240.0), false));
         let Told::Scan(scanned) = next() else {
             panic!("a scan first");
         };
@@ -931,11 +1022,11 @@ mod tests {
         pipeline.pause(true);
         assert_eq!(next(), Told::Still((240, 240), true));
         assert_eq!(next(), Told::Held(scanned.clone()));
-        assert!(feeder.offer(&image, None, (240.0, 240.0)));
+        assert!(feeder.offer(&image, None, (240.0, 240.0), false));
         assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
 
         pipeline.pause(false);
-        assert!(feeder.offer(&image, None, (240.0, 240.0)));
+        assert!(feeder.offer(&image, None, (240.0, 240.0), false));
         assert_eq!(next(), Told::Scan(scanned));
     }
 
@@ -956,7 +1047,7 @@ mod tests {
         assert_eq!(next(), Told::Held(vec![]));
         pipeline.pause(false);
 
-        assert!(pipeline.feeder().offer(&image, None, (240.0, 240.0)));
+        assert!(pipeline.feeder().offer(&image, None, (240.0, 240.0), false));
         let Told::Scan(scanned) = next() else {
             panic!("a scan first");
         };

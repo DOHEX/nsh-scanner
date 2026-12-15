@@ -26,6 +26,8 @@ final class Natives {
         final long lumaCapacity;
         final long uCapacity;
         final long vCapacity;
+        /** The view shows the frame left for right: the front camera's. */
+        final boolean mirrored;
 
         private Frame(double[] values) {
             count = (long) values[0];
@@ -40,6 +42,7 @@ final class Natives {
             lumaCapacity = (long) values[9];
             uCapacity = (long) values[10];
             vCapacity = (long) values[11];
+            mirrored = values[12] != 0;
         }
 
         @Override
@@ -47,7 +50,7 @@ final class Natives {
             return "frame " + width + " × " + height + " (rows " + rowStride + " apart, chroma rows " + chromaRowStride
                     + " apart, samples " + chromaPixelStride + " apart; planes of " + lumaCapacity + ", " + uCapacity
                     + " and " + vCapacity + " bytes), turned " + rotation + "°, in a view " + viewWidth + " × "
-                    + viewHeight + " dp";
+                    + viewHeight + " dp" + (mirrored ? ", mirrored" : "");
         }
     }
 

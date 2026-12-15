@@ -15,7 +15,9 @@ use nsh_core::{
     prelude::*,
 };
 use nsh_engine::{Engine, EngineConfig, Environment, MountSink};
-use nsh_scanner::{BarcodeFormat, ScannerViewEvent, VIEW_COMPONENT, scan_area, scanner_view};
+use nsh_scanner::{
+    BarcodeFormat, CameraFacing, ScannerViewEvent, VIEW_COMPONENT, scan_area, scanner_view,
+};
 use serde_json::{Value, json};
 
 struct ChannelSink(Sender<MountBatch>);
@@ -194,7 +196,7 @@ fn ScanScreen() -> impl IntoElement {
                         active.set(false);
                     }
                 })
-                .on_ready(move || heard.set("Ready".into()))
+                .on_ready(move |_: &ScannerViewEvent| heard.set("Ready".into()))
                 .on_error(move |event: &ScannerViewEvent| {
                     if let ScannerViewEvent::Error { code, .. } = event {
                         heard.set(format!("Error {code}"));
@@ -268,6 +270,76 @@ fn FrameUntilScan() -> impl IntoElement {
                     .h(px(320.0))
             },
         ))
+}
+
+/// A camera whose controls the app sets once it is ready, from what the
+/// camera says it can do: the torch on if it has one, zoomed in to 2.5 or
+/// as far as it goes, the front camera, no focus on tap.
+#[component]
+fn Controls() -> impl IntoElement {
+    let torch = signal(false);
+    let zoom = signal(1.0f32);
+    let facing = signal(CameraFacing::Back);
+    let tap = signal(true);
+    let heard = signal(String::from("Waiting"));
+    view()
+        .size_full()
+        .child(
+            scanner_view()
+                .flex_1()
+                .torch(move || torch.get())
+                .zoom(move || zoom.get())
+                .facing(move || facing.get())
+                .tap_to_focus(move || tap.get())
+                .on_ready(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Ready {
+                        torch: has_torch,
+                        max_zoom,
+                    } = event
+                    {
+                        heard.set(format!("Ready {has_torch} {max_zoom}"));
+                        torch.set(*has_torch);
+                        zoom.set(max_zoom.min(2.5));
+                        facing.set(CameraFacing::Front);
+                        tap.set(false);
+                    }
+                }),
+        )
+        .child(text(move || heard.get()).absolute().bottom(px(0.0)))
+}
+
+/// The torch, the zoom, the camera and the focus on tap reach the camera
+/// as props; its `ready` tells the app whether it has a torch and how far
+/// it zooms, 1 when it does not say.
+#[test]
+fn the_cameras_controls_reach_it_and_ready_tells_what_it_can_do() {
+    let (engine, rx) = start(Root::of::<Controls>(), Os::Android);
+    let mounted = until(&rx, |batch| shows(batch, "Waiting"));
+    let camera = cameras(&mounted)[0];
+    assert_eq!(prop(&mounted, camera, "torch"), Some(json!(false)));
+    assert_eq!(prop(&mounted, camera, "zoom"), Some(json!(1.0)));
+    assert_eq!(prop(&mounted, camera, "facing"), Some(json!("back")));
+    assert_eq!(prop(&mounted, camera, "tapToFocus"), Some(json!(true)));
+
+    native_event(
+        &engine,
+        camera,
+        "ready",
+        json!({ "torch": true, "maxZoom": 8.0 }),
+    );
+    let set = until(&rx, |batch| sent(batch, camera, "facing"));
+    assert!(set.iter().any(|b| shows(b, "Ready true 8")));
+    assert_eq!(prop(&set, camera, "torch"), Some(json!(true)));
+    assert_eq!(prop(&set, camera, "zoom"), Some(json!(2.5)));
+    assert_eq!(prop(&set, camera, "facing"), Some(json!("front")));
+    assert_eq!(prop(&set, camera, "tapToFocus"), Some(json!(false)));
+
+    // A camera that says nothing: no torch, no zoom.
+    native_event(&engine, camera, "ready", json!({}));
+    let set = until(&rx, |batch| sent(batch, camera, "zoom"));
+    assert!(set.iter().any(|b| shows(b, "Ready false 1")));
+    assert_eq!(prop(&set, camera, "zoom"), Some(json!(1.0)));
+    assert_eq!(prop(&set, camera, "torch"), Some(json!(false)));
 }
 
 /// On Android the view is the camera: its formats and the place of its
@@ -586,7 +658,12 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         "  paused?: boolean;",
         "  onPaused?: (event: { codes: (DetectedBarcode)[] }) => void;",
         "  onPausedLayout?: (event: { codes: (DetectedBarcode)[] }) => void;",
-        "  onReady?: () => void;",
+        "  onReady?: (event: { torch: boolean; maxZoom: number }) => void;",
+        "  torch?: boolean;",
+        "  zoom?: number;",
+        "  facing?: CameraFacing;",
+        "  tapToFocus?: boolean;",
+        "export type CameraFacing = \"back\" | \"front\";",
         "  onError?: (event: { code: string; message: string }) => void;",
         "export type BarcodeFormat = \"aztec\" | \"code_128\" | \"code_39\" | \"code_93\" | \"codabar\" | \"data_matrix\" | \"ean_13\" | \"ean_8\" | \"itf\" | \"pdf417\" | \"qr_code\" | \"upc_a\" | \"upc_e\";",
         "export interface DetectedBarcode {",

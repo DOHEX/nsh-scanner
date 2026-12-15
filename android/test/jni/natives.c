@@ -22,6 +22,7 @@ enum {
     FRAME_LUMA_CAPACITY,
     FRAME_U_CAPACITY,
     FRAME_V_CAPACITY,
+    FRAME_MIRRORED,
     FRAME_FIELDS
 };
 
@@ -52,7 +53,8 @@ JNIEXPORT void JNICALL Java_nsh_scanner_ScannerCamera_frame(
         jint chroma_pixel_stride,
         jint rotation,
         jfloat view_width,
-        jfloat view_height) {
+        jfloat view_height,
+        jboolean mirrored) {
     (void)class;
     (void)handle;
     double luma_capacity = capacity(env, luma);
@@ -71,6 +73,7 @@ JNIEXPORT void JNICALL Java_nsh_scanner_ScannerCamera_frame(
     frame_values[FRAME_LUMA_CAPACITY] = luma_capacity;
     frame_values[FRAME_U_CAPACITY] = u_capacity;
     frame_values[FRAME_V_CAPACITY] = v_capacity;
+    frame_values[FRAME_MIRRORED] = mirrored;
     pthread_mutex_unlock(&lock);
 }
 
