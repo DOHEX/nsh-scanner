@@ -241,6 +241,32 @@ impl Fill {
             point.y * self.scale + self.offset.1,
         )
     }
+
+    /// The view's width and height, in points.
+    pub(crate) fn view(&self) -> (f32, f32) {
+        self.view
+    }
+}
+
+/// `point` of an image stored `size` pixels large, standing upright once
+/// turned by `from`, as a point of the image standing upright once turned
+/// by `to`.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn turned(point: Point, size: (u32, u32), from: Rotation, to: Rotation) -> Point {
+    let (width, height) = (size.0 as f32, size.1 as f32);
+    // As stored.
+    let (x, y) = match from {
+        Rotation::Upright => (point.x, point.y),
+        Rotation::Clockwise90 => (point.y, height - point.x),
+        Rotation::Clockwise180 => (width - point.x, height - point.y),
+        Rotation::Clockwise270 => (width - point.y, point.x),
+    };
+    match to {
+        Rotation::Upright => Point::new(x, y),
+        Rotation::Clockwise90 => Point::new(height - y, x),
+        Rotation::Clockwise180 => Point::new(width - x, height - y),
+        Rotation::Clockwise270 => Point::new(y, width - x),
+    }
 }
 
 /// The whole pixels from `start` to `start + len` (fractions of `size`),
@@ -283,6 +309,33 @@ mod tests {
         assert_eq!(upright(Rotation::Clockwise90, whole).1, [3, 0, 4, 1, 5, 2]);
         assert_eq!(upright(Rotation::Clockwise180, whole).1, [5, 4, 3, 2, 1, 0]);
         assert_eq!(upright(Rotation::Clockwise270, whole).1, [2, 5, 1, 4, 0, 3]);
+    }
+
+    /// The middle of each pixel of the image standing one way, turned to
+    /// another, is the middle of the same pixel as it stands that way.
+    #[test]
+    fn a_point_turns_with_the_image_it_is_in() {
+        let ways = [
+            Rotation::Upright,
+            Rotation::Clockwise90,
+            Rotation::Clockwise180,
+            Rotation::Clockwise270,
+        ];
+        for from in ways {
+            let before = upright(from, Region::WHOLE).1;
+            let from_width = from.upright_size((3, 2)).0 as usize;
+            for to in ways {
+                let after = upright(to, Region::WHOLE).1;
+                let to_width = to.upright_size((3, 2)).0 as usize;
+                for (i, pixel) in before.iter().enumerate() {
+                    let middle =
+                        Point::new((i % from_width) as f32 + 0.5, (i / from_width) as f32 + 0.5);
+                    let at = turned(middle, (3, 2), from, to);
+                    let index = at.y.floor() as usize * to_width + at.x.floor() as usize;
+                    assert_eq!(after[index], *pixel, "{from:?} to {to:?}, pixel {i}");
+                }
+            }
+        }
     }
 
     #[test]

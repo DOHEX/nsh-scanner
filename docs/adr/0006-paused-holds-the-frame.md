@@ -21,6 +21,12 @@ Flutter's `mobile_scanner` (`returnImage`) also show the decoded frame itself.
 Back from the background while paused, the view shows the frame it held, not a new picture of the camera, and
 `onPaused` is not told again.
 
+Turned with the display while paused, the view shows the held frame upright again, as the preview would show it, and
+its codes move with it. The library keeps them in the frame's pixels and places them anew, without reading the
+frame again, and tells them in a second event, `onPausedLayout`, so `onPaused` stays once for each pause: an app
+opening a result in `onPaused` opens it once, and an app drawing over the frame moves its drawing in
+`onPausedLayout`.
+
 `paused` is what the view shows and `active` whether the camera runs; the two are set apart, in either order. The
 frames kept for a pause outlast a stop of the camera, so a pause while it is stopped holds its last frame, and an
 app setting both in one update holds the frame whichever the view applies first. A pause numbers itself apart from
@@ -41,3 +47,7 @@ codes, once. Only a view that never had a frame holds none and tells no codes.
   no way to hold a frame with the camera closed, which an app showing a result over the held frame may want.
 - Dropping the frames kept when the camera stops, so a pause while it is stopped holds none: the outcome of
   setting both props at once would hang on the order the view applies them.
+- Telling `onPaused` again when the view turns: one event, but no longer once for each pause, so an app opening a
+  result in it opens it again on a turn.
+- Reading the held frame again after a turn: the scan area moved with the layout, so the codes told could change
+  while the user chooses among them.

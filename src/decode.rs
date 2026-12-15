@@ -73,10 +73,15 @@ pub struct DetectedBarcode {
 #[cfg(any(target_os = "android", test))]
 impl DetectedBarcode {
     /// The code with its points moved by `place` (from a frame's pixels to
-    /// its view's points), and its bounding box around them.
+    /// its view's points, turned perhaps), a 2D code's corners in their
+    /// order again, and its bounding box around them.
     pub(crate) fn placed(mut self, place: impl Fn(Point) -> Point) -> Self {
         for point in &mut self.points {
             *point = place(*point);
+        }
+        // A turn moves which corner is nearest the top-left.
+        if !self.format.is_linear() && self.points.len() == 4 {
+            clockwise(&mut self.points);
         }
         self.bounding_box = Rect::around(&self.points);
         self

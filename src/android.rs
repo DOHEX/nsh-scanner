@@ -5,10 +5,11 @@
 //! `nsh.scanner.ScannerCamera`, one per element, shows the back camera's
 //! preview in a `TextureView` and hands each frame's planes to [`frame`],
 //! a native method this module registers on the class, which offers them
-//! to the element's [`Pipeline`]; the picture of the frame a pause holds
-//! goes back to the camera to show over its preview ([`show_still`]).
-//! Codes and errors reach the element as its native events (`scan`,
-//! `paused`, `error`); the camera's permission is asked through NSH's
+//! to the element's [`Pipeline`], and tells it how the view shows them
+//! ([`view_changed`]); the picture of the frame a pause holds goes back to
+//! the camera to show over its preview ([`show_still`]). Codes and errors
+//! reach the element as its native events (`scan`, `paused`,
+//! `pausedLayout`, `error`); the camera's permission is asked through NSH's
 //! prompts ([`permissions`]) when the element first runs the camera.
 
 use std::{
@@ -105,12 +106,19 @@ impl Scanner {
         // a development host loaded the class anew).
         env.register_native_methods(
             &class,
-            &[NativeMethod {
-                name: "frame".into(),
-                sig: "(JLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIIIIFF)V"
-                    .into(),
-                fn_ptr: frame as *mut c_void,
-            }],
+            &[
+                NativeMethod {
+                    name: "frame".into(),
+                    sig: "(JLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;IIIIIIFF)V"
+                        .into(),
+                    fn_ptr: frame as *mut c_void,
+                },
+                NativeMethod {
+                    name: "viewChanged".into(),
+                    sig: "(JIFF)V".into(),
+                    fn_ptr: view_changed as *mut c_void,
+                },
+            ],
         )?;
         let told = context.clone();
         let listener = proxy::implement(
@@ -158,6 +166,9 @@ impl Scanner {
                     height,
                 } => show_still(camera, pause, rgba, (width, height)),
                 Report::Held(codes) => context.emit("paused", wire::scan_json(&codes)),
+                Report::HeldLayout(codes) => {
+                    context.emit("pausedLayout", wire::scan_json(&codes));
+                }
             }
         });
         feeders().insert(handle, pipeline.feeder());
@@ -363,6 +374,27 @@ extern "system" fn frame(
     }));
     if read.is_err() {
         log::error!("nsh-scanner: reading a frame panicked");
+    }
+}
+
+/// `ScannerCamera.viewChanged`: the view shows the camera's frames turned
+/// `rotation` degrees clockwise to stand upright, `view_width` ×
+/// `view_height` points large. Never unwinds into Java.
+extern "system" fn view_changed(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    rotation: jint,
+    view_width: jfloat,
+    view_height: jfloat,
+) {
+    let told = panic::catch_unwind(|| {
+        if let Some(feeder) = feeders().get(&handle).cloned() {
+            feeder.view_changed(rotation_of(rotation), (view_width, view_height));
+        }
+    });
+    if told.is_err() {
+        log::error!("nsh-scanner: telling how the view shows frames panicked");
     }
 }
 

@@ -76,6 +76,13 @@ public final class ScannerCamera
             float viewWidth,
             float viewHeight);
 
+    /**
+     * Tells Rust how the view shows the camera's frames: turned {@code rotation} degrees clockwise to stand upright,
+     * in a view {@code viewWidth} × {@code viewHeight} dp large; the codes of a frame held are placed anew when that
+     * changed. Registered by {@code src/android.rs}.
+     */
+    static native void viewChanged(long handle, int rotation, float viewWidth, float viewHeight);
+
     private final Context context;
     private final BiConsumer<String, String> listener;
     private final long handle;
@@ -114,7 +121,6 @@ public final class ScannerCamera
     private Surface previewSurface;
     /** Changes with each open and close: callbacks of an earlier one close what they get. */
     private int opening;
-    private boolean linkFailureLogged;
 
     // Written on one thread, read on the other.
     /** The display's rotation from its natural orientation, counterclockwise, in degrees. */
@@ -124,6 +130,7 @@ public final class ScannerCamera
     private volatile Size previewSize;
     private volatile float viewWidth;
     private volatile float viewHeight;
+    private volatile boolean linkFailureLogged;
 
     public ScannerCamera(Context context, BiConsumer<String, String> listener, long handle) {
         this.context = context;
@@ -333,12 +340,17 @@ public final class ScannerCamera
     }
 
     /**
-     * Fills the view with the preview, upright on the display, and the frame held as well. The view shows the
-     * camera's buffer upright in the device's natural orientation, stretched over the view; this undoes the stretch,
-     * turns the picture back by the display's rotation and scales it to cover the view, centered. UI thread.
+     * Fills the view with the preview, upright on the display, and the frame held as well, and tells Rust. The view
+     * shows the camera's buffer upright in the device's natural orientation, stretched over the view; this undoes the
+     * stretch, turns the picture back by the display's rotation and scales it to cover the view, centered. UI thread.
      */
     private void transform() {
         placeStill();
+        try {
+            viewChanged(handle, rotation(), viewWidth, viewHeight);
+        } catch (LinkageError e) {
+            linkFailed(e);
+        }
         Size preview = previewSize;
         float width = view.getWidth();
         float height = view.getHeight();
@@ -548,13 +560,17 @@ public final class ScannerCamera
                     viewWidth,
                     viewHeight);
         } catch (LinkageError e) {
-            if (!linkFailureLogged) {
-                linkFailureLogged = true;
-                Log.e(TAG, "frames are not read: the native method is not registered", e);
-            }
+            linkFailed(e);
         } finally {
             image.close();
         }
+    }
+
+    /** Rust's native methods are not registered: logged once. Any thread. */
+    private void linkFailed(LinkageError e) {
+        if (linkFailureLogged) return;
+        linkFailureLogged = true;
+        Log.e(TAG, "frames are not read: the native methods are not registered", e);
     }
 
     // --- Choices ----------------------------------------------------------------------------------------------

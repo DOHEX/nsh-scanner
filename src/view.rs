@@ -156,8 +156,16 @@ pub enum ScannerViewEvent {
     /// had no frame to hold. Told once for each pause, whether the camera
     /// stops or runs meanwhile. The frame may be a little later than the
     /// one `onScan` told of, the codes moved since: draw over the held
-    /// frame from these.
+    /// frame from these, and from `onPausedLayout`'s once it tells.
     Paused {
+        /// The codes, each with its text, format and place in the view.
+        codes: Vec<DetectedBarcode>,
+    },
+    /// The paused view turned with the display or changed size, and shows
+    /// the held frame anew: `onPaused`'s codes, placed where it shows them
+    /// now. The pause goes on; only what is drawn over the frame moves.
+    /// Not told when `onPaused` told no codes.
+    PausedLayout {
         /// The codes, each with its text, format and place in the view.
         codes: Vec<DetectedBarcode>,
     },
@@ -272,6 +280,9 @@ fn camera(
                 }
             }
             "paused" => cx.emit(ScannerViewEvent::Paused {
+                codes: wire::codes_of(&event.data),
+            }),
+            "pausedLayout" => cx.emit(ScannerViewEvent::PausedLayout {
                 codes: wire::codes_of(&event.data),
             }),
             "error" => cx.emit(ScannerViewEvent::Error {

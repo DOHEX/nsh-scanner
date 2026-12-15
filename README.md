@@ -59,6 +59,7 @@ narrower in), with its children over it.
 |---|---|---|
 | `onScan` | `{ codes }` | Codes came into view. A code staying in view is reported once; out of view for a moment, after the camera started again or after a pause, it is new. |
 | `onPaused` | `{ codes }` | The view holds a frame: every code in it, none perhaps, placed where the held frame shows them. Once for each pause, whether the camera stops or runs meanwhile. |
+| `onPausedLayout` | `{ codes }` | The paused view turned with the display or changed size: `onPaused`'s codes, placed where the held frame shows them now. The pause goes on. Not told when `onPaused` had no codes. |
 | `onError` | `{ code, message }` | The camera did not start, or stopped. Branch on `code`; `message` is for people and may change. |
 
 `paused` is what the view shows, `active` whether the camera runs; set them apart, in either order. A pause while
@@ -157,7 +158,13 @@ const held = signal(false);
 ```
 
 Draw over the held frame from `onPaused`'s codes: `onScan`'s may be a frame or two earlier and have moved. When
-`onPaused` has none, there is nothing to draw over: show `onScan`'s codes without highlights.
+`onPaused` has none, there is nothing to draw over: show `onScan`'s codes without highlights. When the user turns
+the phone while paused, `onPausedLayout` tells the same codes where the turned frame shows them: move what is drawn
+there, and open nothing again.
+
+Pausing at the first `onScan` holds the moment the first code came into view. When the user may be framing several
+codes, pause a moment later (the demo waits 300 ms): the view holds the newest frame codes were read in, and
+`onPaused` tells all of its codes.
 
 [`examples/scan-demo`](examples/scan-demo) is a complete app: permission screen, scan frame, highlights, a marker on
 each of several codes to choose one, and a result sheet.

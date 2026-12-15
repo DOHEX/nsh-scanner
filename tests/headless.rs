@@ -204,7 +204,7 @@ fn ScanScreen() -> impl IntoElement {
 }
 
 /// A camera that holds its frame at the first code, and shows the codes
-/// in the held frame.
+/// in the held frame, and where they moved to.
 #[component]
 fn HoldAtScan() -> impl IntoElement {
     let paused = signal(false);
@@ -219,6 +219,11 @@ fn HoldAtScan() -> impl IntoElement {
                 .on_paused(move |event: &ScannerViewEvent| {
                     if let ScannerViewEvent::Paused { codes } = event {
                         heard.set(format!("Held {}", codes.len()));
+                    }
+                })
+                .on_paused_layout(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::PausedLayout { codes } = event {
+                        heard.set(format!("Moved {}", codes.len()));
                     }
                 }),
         )
@@ -362,7 +367,8 @@ fn the_mask_covers_the_view_around_the_area() {
 }
 
 /// The app pausing the view reaches the camera, and the codes of the
-/// frame it holds come back as `onPaused`, none perhaps.
+/// frame it holds come back as `onPaused`, none perhaps; placed anew after
+/// the view turned, as `onPausedLayout`.
 #[test]
 fn a_paused_view_tells_the_codes_of_the_frame_it_holds() {
     let (engine, rx) = start(Root::of::<HoldAtScan>(), Os::Android);
@@ -384,6 +390,12 @@ fn a_paused_view_tells_the_codes_of_the_frame_it_holds() {
         until(&rx, |batch| shows(batch, "Held 2"))
             .iter()
             .any(|b| shows(b, "Held 2"))
+    );
+    native_event(&engine, camera, "pausedLayout", json!({ "codes": [code] }));
+    assert!(
+        until(&rx, |batch| shows(batch, "Moved 1"))
+            .iter()
+            .any(|b| shows(b, "Moved 1"))
     );
     native_event(&engine, camera, "paused", json!({ "codes": [] }));
     assert!(
@@ -508,6 +520,7 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         "  onScan?: (event: { codes: (DetectedBarcode)[] }) => void;",
         "  paused?: boolean;",
         "  onPaused?: (event: { codes: (DetectedBarcode)[] }) => void;",
+        "  onPausedLayout?: (event: { codes: (DetectedBarcode)[] }) => void;",
         "  onError?: (event: { code: string; message: string }) => void;",
         "export type BarcodeFormat = \"aztec\" | \"code_128\" | \"code_39\" | \"code_93\" | \"codabar\" | \"data_matrix\" | \"ean_13\" | \"ean_8\" | \"itf\" | \"pdf417\" | \"qr_code\" | \"upc_a\" | \"upc_e\";",
         "export interface DetectedBarcode {",

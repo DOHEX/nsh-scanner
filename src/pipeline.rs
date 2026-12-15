@@ -15,7 +15,9 @@
 //! the second; the decoding thread hands its picture to the view to show
 //! ([`Report::Still`]), then reads it again, thoroughly, and tells all its
 //! codes, placed in it ([`Report::Held`]), whatever the camera does
-//! meanwhile.
+//! meanwhile. The view showing the frame another way while paused (turned
+//! with the display, resized; [`Feeder::view_changed`]) tells them again,
+//! placed anew ([`Report::HeldLayout`]).
 
 use std::{
     collections::HashMap,
@@ -28,7 +30,7 @@ use std::{
 use crate::{
     decode::{Decoder, DecoderOptions, DetectedBarcode, Effort},
     format::BarcodeFormat,
-    geometry::{Fill, Region, Window},
+    geometry::{Fill, Region, Window, turned},
     image::{LumaImage, Rotation},
     picture::{Chroma, Picture},
 };
@@ -91,6 +93,45 @@ enum Job {
         /// The pause's number.
         pause: u64,
     },
+    /// Tells the codes of the frame held again, placed as the view shows
+    /// it now, if that changed since they were told.
+    Place,
+}
+
+/// How the view shows the camera's frames: the turn that stands them
+/// upright, and the view's size in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shown {
+    rotation: Rotation,
+    view: (f32, f32),
+}
+
+/// The codes of the frame a pause holds, to place again when the view
+/// shows it another way.
+struct HeldCodes {
+    /// In the frame's upright pixels, as it was read.
+    codes: Vec<DetectedBarcode>,
+    /// The frame's size as stored.
+    stored: (u32, u32),
+    /// The turn that stood the frame upright as it was read.
+    rotation: Rotation,
+    /// How the view showed the frame when the codes were last told.
+    told: Shown,
+}
+
+impl HeldCodes {
+    /// The codes placed where the view shows them as `shown`; `None` in a
+    /// view not laid out.
+    fn placed(&self, shown: Shown) -> Option<Vec<DetectedBarcode>> {
+        let fill = Fill::new(shown.rotation.upright_size(self.stored), shown.view)?;
+        let place = |point| fill.to_view(turned(point, self.stored, self.rotation, shown.rotation));
+        Some(
+            self.codes
+                .iter()
+                .map(|code| code.clone().placed(place))
+                .collect(),
+        )
+    }
 }
 
 /// What the pipeline tells.
@@ -110,6 +151,9 @@ pub(crate) enum Report<'a> {
     /// All the codes of the frame held, none perhaps, after its picture;
     /// none when the pause holds no frame.
     Held(Vec<DetectedBarcode>),
+    /// The codes [`Report::Held`] told (some), placed anew: the view shows
+    /// the frame held another way since.
+    HeldLayout(Vec<DetectedBarcode>),
 }
 
 #[derive(Default)]
@@ -136,6 +180,11 @@ struct State {
     /// The pauses so far: the number of the one the view is in, while
     /// paused.
     pauses: u64,
+    /// How the view shows frames, as the camera last told.
+    shown: Option<Shown>,
+    /// The codes of the frame the view holds, once told, while it holds
+    /// it.
+    held_codes: Option<HeldCodes>,
     /// The view went: no more frames, no more codes.
     stopped: bool,
 }
@@ -155,7 +204,7 @@ impl State {
             Some(Job::Hold {
                 shot: Some(shot), ..
             }) => self.put_back(shot),
-            Some(Job::Hold { shot: None, .. }) | None => {}
+            Some(Job::Hold { shot: None, .. } | Job::Place) | None => {}
         }
     }
 
@@ -293,6 +342,7 @@ impl Pipeline {
             state.paused = paused;
             state.session += 1;
             state.drop_pending();
+            state.held_codes = None;
             if paused {
                 state.pauses += 1;
                 let shot = state.take_held(Instant::now());
@@ -315,12 +365,33 @@ impl Drop for Pipeline {
     }
 }
 
-/// Where the camera's thread offers frames; it holds the pipeline only
-/// while it offers one.
+/// Where the camera offers frames, and tells how its view shows them; it
+/// holds the pipeline only while it does.
 #[derive(Clone)]
 pub(crate) struct Feeder(Weak<Shared>);
 
 impl Feeder {
+    /// The view shows the camera's frames turned by `rotation` to stand
+    /// upright, `view` points large: the codes told of a frame the view
+    /// holds are told again, placed anew, when that changed.
+    pub(crate) fn view_changed(&self, rotation: Rotation, view: (f32, f32)) {
+        let Some(shared) = self.0.upgrade() else {
+            return;
+        };
+        let shown = Shown { rotation, view };
+        let mut state = shared.state();
+        if state.shown == Some(shown) {
+            return;
+        }
+        state.shown = Some(shown);
+        // A pause's frame still to read is placed as it is read, then
+        // anew.
+        if state.held_codes.is_some() && state.pending.is_none() {
+            state.pending = Some(Job::Place);
+            shared.wake.notify_one();
+        }
+    }
+
     /// Offers `image`, a frame shown filling a view of `view` points, with
     /// its `chroma`: its scan area, upright, is what the decoder reads
     /// next, and the frame is kept whole for a pause. A view not laid out
@@ -489,6 +560,11 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                         decoder.read((version, Effort::Thorough), formats, &mut pixels, window)
                     });
                 let fill = shot.fill;
+                let read_as = Shown {
+                    rotation: shot.rotation,
+                    view: fill.view(),
+                };
+                let stored = (shot.picture.width(), shot.picture.height());
                 let current = {
                     let mut state = shared.state();
                     state.spare.push(pixels);
@@ -496,10 +572,45 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                         return;
                     }
                     state.put_back(shot);
-                    state.holds(pause)
+                    let current = state.holds(pause);
+                    if current && !codes.is_empty() {
+                        state.held_codes = Some(HeldCodes {
+                            codes: codes.clone(),
+                            stored,
+                            rotation: read_as.rotation,
+                            told: read_as,
+                        });
+                        // The view turned since the frame was read: placed
+                        // anew next.
+                        if state.shown.is_some_and(|shown| shown != read_as)
+                            && state.pending.is_none()
+                        {
+                            state.pending = Some(Job::Place);
+                        }
+                    }
+                    current
                 };
                 if current {
                     tell(Report::Held(placed(codes, fill)));
+                }
+            }
+            Job::Place => {
+                let codes = {
+                    let mut state = shared.state();
+                    let shown = state.shown;
+                    state
+                        .held_codes
+                        .as_mut()
+                        .zip(shown)
+                        .filter(|(held, shown)| held.told != *shown)
+                        .and_then(|(held, shown)| {
+                            let codes = held.placed(shown)?;
+                            held.told = shown;
+                            Some(codes)
+                        })
+                };
+                if let Some(codes) = codes {
+                    tell(Report::HeldLayout(codes));
                 }
             }
         }
@@ -655,6 +766,7 @@ mod tests {
         /// The size of the picture held, and whether any of it is dark.
         Still((u32, u32), bool),
         Held(Vec<DetectedBarcode>),
+        HeldLayout(Vec<DetectedBarcode>),
     }
 
     impl Told {
@@ -671,8 +783,85 @@ mod tests {
                     rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[0] < 128),
                 ),
                 Report::Held(codes) => Self::Held(codes),
+                Report::HeldLayout(codes) => Self::HeldLayout(codes),
             }
         }
+    }
+
+    /// `codes` are `wanted`, their points within a pixel and a half: the
+    /// same corners, in the same order.
+    fn near(codes: &[DetectedBarcode], wanted: &[DetectedBarcode]) {
+        assert_eq!(values(codes), values(wanted));
+        for (code, wanted) in codes.iter().zip(wanted) {
+            assert_eq!(code.points.len(), wanted.points.len());
+            let close =
+                |(p, q): (&Point, &Point)| (p.x - q.x).abs() <= 1.5 && (p.y - q.y).abs() <= 1.5;
+            assert!(
+                code.points.iter().zip(&wanted.points).all(close),
+                "{:?} is not near {:?}",
+                code.points,
+                wanted.points
+            );
+        }
+    }
+
+    /// While paused, the view turning or resizing tells the codes of the
+    /// frame held again, where it shows them now: where a read of the
+    /// frame standing that way finds them. The view as it was tells
+    /// nothing, nor one that changes after the pause.
+    #[test]
+    fn a_paused_view_that_turns_tells_its_codes_placed_anew() {
+        let (photo, text) = photo();
+        let image = LumaImage::new(photo.as_raw(), 240, 240).unwrap();
+        let read = |rotation| {
+            let options = DecoderOptions {
+                effort: Effort::Thorough,
+                ..DecoderOptions::default()
+            };
+            Decoder::new(options).decode(&image.rotated(rotation))
+        };
+        let (tx, rx) = mpsc::channel();
+        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap());
+        let feeder = pipeline.feeder();
+        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let quiet = || assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+
+        feeder.view_changed(Rotation::Clockwise90, (240.0, 240.0));
+        assert!(feeder.offer(&image.rotated(Rotation::Clockwise90), None, (240.0, 240.0)));
+        let Told::Scan(scanned) = next() else {
+            panic!("a scan first");
+        };
+        assert_eq!(values(&scanned), [text.as_str()]);
+        pipeline.pause(true);
+        assert!(matches!(next(), Told::Still(..)));
+        let Told::Held(held) = next() else {
+            panic!("the codes held");
+        };
+        near(&held, &read(Rotation::Clockwise90));
+        feeder.view_changed(Rotation::Clockwise90, (240.0, 240.0));
+        quiet();
+
+        // The display turned a quarter back: the frame stands as stored.
+        feeder.view_changed(Rotation::Upright, (240.0, 240.0));
+        let Told::HeldLayout(upright) = next() else {
+            panic!("placed anew");
+        };
+        near(&upright, &read(Rotation::Upright));
+        // Half as wide: the frame overflows the view by 60 points a side.
+        feeder.view_changed(Rotation::Upright, (120.0, 240.0));
+        let Told::HeldLayout(narrow) = next() else {
+            panic!("placed anew");
+        };
+        let shifted: Vec<Point> = upright[0]
+            .points
+            .iter()
+            .map(|p| Point::new(p.x - 60.0, p.y))
+            .collect();
+        assert_eq!(narrow[0].points, shifted);
+
+        pipeline.pause(false);
+        feeder.view_changed(Rotation::Clockwise180, (240.0, 240.0));
+        quiet();
     }
 
     #[test]

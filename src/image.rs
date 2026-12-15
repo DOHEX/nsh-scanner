@@ -22,6 +22,16 @@ pub enum Rotation {
     Clockwise270,
 }
 
+impl Rotation {
+    /// The width and height of an image stored `size` large, once upright.
+    pub(crate) fn upright_size(self, (width, height): (u32, u32)) -> (u32, u32) {
+        match self {
+            Self::Upright | Self::Clockwise180 => (width, height),
+            Self::Clockwise90 | Self::Clockwise270 => (height, width),
+        }
+    }
+}
+
 /// A grayscale image in memory: one byte of luminance per pixel, row after
 /// row, each row `row_stride` bytes after the one before. The luminance
 /// plane of a camera frame (Android's `YUV_420_888` plane 0, iOS's
@@ -97,10 +107,7 @@ impl<'a> LumaImage<'a> {
 
     /// The width and height of the image once upright.
     pub fn upright_size(&self) -> (u32, u32) {
-        match self.rotation {
-            Rotation::Upright | Rotation::Clockwise180 => (self.width, self.height),
-            Rotation::Clockwise90 | Rotation::Clockwise270 => (self.height, self.width),
-        }
+        self.rotation.upright_size((self.width, self.height))
     }
 
     /// Row `y` as stored, `width` bytes.
