@@ -230,6 +230,25 @@ fn HoldAtScan() -> impl IntoElement {
         .child(text(move || heard.get()))
 }
 
+/// A camera whose frame gets its mask and its hint together, at the
+/// first code: as an app brings them in once the camera is ready.
+#[component]
+fn MaskAtScan() -> impl IntoElement {
+    let on = signal(false);
+    scanner_view()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .on_scan(move |_: &ScannerViewEvent| on.set(true))
+        .child(
+            scan_area()
+                .w(px(200.0))
+                .h(px(200.0))
+                .mask_class(move || on.get().then(|| SharedString::from("bg-black")))
+                .child(when(move || on.get(), || text("Hint"))),
+        )
+}
+
 /// A camera with a scan frame until the first code, then without one.
 #[component]
 fn FrameUntilScan() -> impl IntoElement {
@@ -364,6 +383,45 @@ fn the_mask_covers_the_view_around_the_area() {
     let (_engine, rx) = start(Root::of::<FrameUntilScan>(), Os::Android);
     let laid = frames(&until(&rx, |_| false));
     assert!(!laid.iter().any(|frame| frame[2] >= PORTRAIT.1), "{laid:?}");
+}
+
+/// The mask is under the area's children, also when both come in at once:
+/// nothing lands over the hint.
+#[test]
+fn a_mask_coming_with_the_areas_children_stays_under_them() {
+    let (engine, rx) = start(Root::of::<MaskAtScan>(), Os::Android);
+    let camera = cameras(&until(&rx, |_| false))[0];
+    native_event(
+        &engine,
+        camera,
+        "scan",
+        json!({ "codes": [{ "rawValue": "x", "format": "qr_code" }] }),
+    );
+    let batches = until(&rx, |_| false);
+    let items: Vec<&MountItem> = batches.iter().flat_map(|batch| &batch.items).collect();
+    let hint = items
+        .iter()
+        .find_map(|item| match item {
+            MountItem::Text { id, text, .. } if text.text == "Hint" => Some(*id),
+            _ => None,
+        })
+        .expect("the hint shows");
+    let area = items
+        .iter()
+        .find_map(|item| match item {
+            MountItem::Insert { parent, child, .. } if *child == hint => Some(*parent),
+            _ => None,
+        })
+        .expect("the hint is in the area");
+    let last = items.iter().rev().find_map(|item| match item {
+        MountItem::Insert {
+            parent,
+            child,
+            before: None,
+        } if *parent == area => Some(*child),
+        _ => None,
+    });
+    assert_eq!(last, Some(hint), "a view landed over the hint");
 }
 
 /// The app pausing the view reaches the camera, and the codes of the

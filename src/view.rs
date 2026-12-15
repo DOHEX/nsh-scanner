@@ -334,13 +334,13 @@ pub fn ScanArea(props: ScanAreaProps) -> impl IntoElement {
                 surface.place();
             }
         })
-        .child(when(
-            move || mask_class.get().is_some() && reach() > 0.0,
-            move || {
-                [Side::Top, Side::Bottom, Side::Left, Side::Right]
-                    .map(|side| mask(side, reach, mask_class, mask_style))
-            },
-        ))
+        // Mounted from the start, empty without a class: a mask mounting in
+        // the pass the area's children mount in would land over them (NSH
+        // inserts a branch on top when the branch after it mounts with it).
+        .child(
+            [Side::Top, Side::Bottom, Side::Left, Side::Right]
+                .map(|side| mask(side, reach, mask_class, mask_style)),
+        )
         .child(children)
 }
 
@@ -355,7 +355,8 @@ enum Side {
 
 /// The mask beyond `side` of a [`ScanArea`], `reach` points out from it;
 /// the top and bottom ones as wide as the view, the left and right ones
-/// as high as the area, so the four do not overlap.
+/// as high as the area, so the four do not overlap. Without a `class` it
+/// takes no room.
 fn mask(
     side: Side,
     reach: impl Fn() -> f32 + 'static,
@@ -365,7 +366,7 @@ fn mask(
     view()
         .absolute()
         .style_with(move |s| {
-            let r = reach();
+            let r = if class.get().is_some() { reach() } else { 0.0 };
             let (out, across) = (px(-r), px(r));
             match side {
                 Side::Top => s.top(out).h(across).left(out).right(out),
