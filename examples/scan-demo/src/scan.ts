@@ -1,5 +1,4 @@
-import type { Edges } from "nsh";
-import type { BarcodeFormat, DetectedBarcode, Rect, Region } from "nsh-scanner";
+import type { BarcodeFormat, DetectedBarcode, Rect } from "nsh-scanner";
 
 /** What the user reads for each format the demo scans (and the others the scanner knows). */
 export const formatNames: Record<BarcodeFormat, string> = {
@@ -42,40 +41,6 @@ export function codeKey(code: DetectedBarcode) {
 export function withCodes(known: DetectedBarcode[], more: DetectedBarcode[]) {
   const keys = new Set(known.map(codeKey));
   return [...known, ...more.filter((code) => !keys.has(codeKey(code)))];
-}
-
-/** The scan frame's widest share of the room's width. */
-const FRAME_OF_WIDTH = 0.72;
-/** The room kept above and below the frame: the hint under it, and as much over it (points). */
-const HINT_ROOM = 56;
-/** The widest a frame gets for its height: landscape frames are wide, for barcodes. */
-const FRAME_RATIO = 1.5;
-
-export interface ScanFrame {
-  /** The frame's square, in the view's points. */
-  rect: Rect;
-  /** The same as fractions of the view: what `ScannerView` reads. */
-  region: Region;
-}
-
-/**
- * The frame centered in what the view has left of the system's insets: as tall as the room allows with
- * the hint under it, and as wide as `FRAME_OF_WIDTH` of the room. Portrait gets a square; landscape a wide
- * frame up to `FRAME_RATIO`, which barcodes fill better.
- */
-export function scanFrame(view: { width: number; height: number }, inset: Edges): ScanFrame {
-  const room = {
-    width: view.width - inset.left - inset.right,
-    height: view.height - inset.top - inset.bottom,
-  };
-  const height = Math.max(0, Math.min(room.height - 2 * HINT_ROOM, room.width * FRAME_OF_WIDTH));
-  const width = Math.min(room.width * FRAME_OF_WIDTH, height * FRAME_RATIO);
-  const x = inset.left + (room.width - width) / 2;
-  const y = inset.top + (room.height - height) / 2;
-  return {
-    rect: { x, y, width, height },
-    region: { x: x / view.width, y: y / view.height, width: width / view.width, height: height / view.height },
-  };
 }
 
 /** The smallest a highlight is drawn: a linear code's box has no height to see (points). */

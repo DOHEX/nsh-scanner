@@ -6,15 +6,20 @@
 //! `nsh-scanner`:
 //!
 //! ```tsx
-//! import { ScannerView } from "nsh-scanner";
+//! import { ScanArea, ScannerView } from "nsh-scanner";
 //!
 //! <ScannerView
-//!   class="flex-1"
+//!   class="flex-1 items-center justify-center"
 //!   formats={["qr_code", "ean_13"]}
-//!   scanArea={{ x: 0.1, y: 0.3, width: 0.8, height: 0.4 }}
 //!   onScan={({ codes }) => open(codes[0].rawValue)}
-//! />
+//! >
+//!   <ScanArea class="size-64" maskClass="bg-black/50" />
+//! </ScannerView>
 //! ```
+//!
+//! The library draws nothing: the [`ScanArea`] is where codes are read,
+//! and its mask, the frame's corners and the highlights of codes are the
+//! app's classes and views.
 //!
 //! Under them is the decoding core, the same on every platform: a
 //! [`Decoder`] reads the codes in a grayscale image ([`LumaImage`]), such
@@ -61,14 +66,15 @@ pub use crate::{
     image::{ImageError, LumaImage, Rotation},
     module::{CameraAccess, Scanner},
     view::{
-        ScannerView, ScannerViewElement, ScannerViewEvent, ScannerViewProps, VIEW_COMPONENT,
-        scanner_view,
+        ScanArea, ScanAreaElement, ScanAreaProps, ScannerView, ScannerViewElement,
+        ScannerViewEvent, ScannerViewProps, VIEW_COMPONENT, scan_area, scanner_view,
     },
 };
 
 #[native_module("nsh-scanner")]
 fn native(registry: &mut Registry) {
     registry.register::<ScannerView>();
+    registry.register::<ScanArea>();
     registry.module::<Scanner>();
 }
 

@@ -1,8 +1,9 @@
-//! [`ScannerView`]: the camera's live view, reading the codes in it.
+//! [`ScannerView`]: the camera's live view, reading the codes in it, with
+//! the app's views over it; [`ScanArea`]: the part of it that is read.
 
 use nsh_core::{
-    JsonValue,
-    element::{NativeEvent, codes, native},
+    JsonValue, Measurement,
+    element::{ElementRef, NativeEvent, Style, codes, native},
     platform::{Lifecycle, Os},
     prelude::*,
 };
@@ -24,12 +25,97 @@ pub struct ScannerViewProps {
     /// every frame.
     #[prop(default = vec![BarcodeFormat::QrCode])]
     pub formats: Prop<Vec<BarcodeFormat>>,
-    /// The part of the view read, in fractions of the view (default the
-    /// whole view): the app's scan frame. Fewer pixels read faster.
-    #[prop(default)]
-    pub scan_area: Prop<Region>,
-    /// What screen readers say of the view (`"Camera viewfinder"`).
+    /// What screen readers say of the camera (`"Camera viewfinder"`).
     pub accessibility_label: Prop<Option<SharedString>>,
+    /// The app's views over the camera, laid out by the view's `class` as
+    /// a `View`'s children are, in the points codes are placed in. A
+    /// [`ScanArea`] among them is the part read.
+    pub children: Prop<Children>,
+}
+
+/// The props of [`ScanArea`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct ScanAreaProps {
+    /// The Tailwind classes of the mask over the camera outside the area
+    /// (`"bg-black/50"`); no mask when left out.
+    pub mask_class: Prop<Option<SharedString>>,
+    /// The style of the mask, over `maskClass`: its motion
+    /// (`style={fade.style}`).
+    #[prop(default)]
+    pub mask_style: Prop<Style>,
+    /// What the app draws in the area: its frame's corners, a scan line.
+    pub children: Prop<Children>,
+}
+
+/// What a [`ScannerView`] shares with the [`ScanArea`] in it.
+#[derive(Clone, Copy)]
+struct Surface {
+    /// The scanner's view.
+    view: ElementRef,
+    /// The longer side of the view, 0 until it is laid out: the mask
+    /// reaches that far from the area, to the view's edges whatever the
+    /// area's place in it.
+    reach: Signal<f32>,
+    /// The area in the view, while one is, with its number: an area
+    /// leaving clears only itself, not the one that came after it.
+    area: Stored<Option<(u64, ElementRef)>>,
+    /// The areas made in the view so far.
+    areas: Stored<u64>,
+    /// The part read: the area's place in the view, the whole without one.
+    region: Signal<Region>,
+    /// The measurements asked for, so an answer to an older one is left.
+    asked: Stored<u64>,
+}
+
+impl Surface {
+    fn new() -> Self {
+        Self {
+            view: element_ref(),
+            reach: signal(0.0),
+            area: stored(None),
+            areas: stored(0),
+            region: signal(Region::WHOLE),
+            asked: stored(0),
+        }
+    }
+
+    /// Measures the area in the view again, after either was laid out.
+    fn place(self) {
+        let Some((_, area)) = self.area.get() else {
+            return;
+        };
+        let asked = self.asked.with(|n| {
+            *n += 1;
+            *n
+        });
+        // Both asked before either is awaited: from the same layout.
+        let (view, area) = (self.view.measure(), area.measure());
+        spawn(async move {
+            let (view, area) = (view.await, area.await);
+            if self.asked.get() != asked {
+                return;
+            }
+            if let (Some(view), Some(area)) = (view, area) {
+                self.region.set(region_in(&view, &area));
+            }
+        });
+    }
+}
+
+/// Where `area` is in `view`, in fractions of `view`: both measured in
+/// the same root view, so their difference is the area's place in the
+/// view, whatever views lie between.
+fn region_in(view: &Measurement, area: &Measurement) -> Region {
+    let (width, height) = (view.frame.size.width.0, view.frame.size.height.0);
+    if width <= 0.0 || height <= 0.0 {
+        return Region::new(0.0, 0.0, 0.0, 0.0);
+    }
+    Region::new(
+        (area.page.x.0 - view.page.x.0) / width,
+        (area.page.y.0 - view.page.y.0) / height,
+        area.frame.size.width.0 / width,
+        area.frame.size.height.0 / height,
+    )
 }
 
 /// The events of a [`ScannerView`].
@@ -63,19 +149,55 @@ pub(crate) fn scans_here() -> bool {
 }
 
 /// The camera's live view, filling the element as a photo app's
-/// viewfinder does (cut at the sides the element is narrower in), reading
-/// the codes in its `scanArea` and reporting each that comes into view
-/// (`onScan`). It draws nothing over the camera: the app draws its scan
-/// frame over it. The camera runs while `active` and the app is in the
-/// foreground; the system asks the user for it the first time. Where there
-/// is no camera to scan with (iOS for now, the desktops, the web, headless
-/// runs) it is an empty view of its size, reporting
-/// `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` when active.
+/// viewfinder does (cut at the sides the element is narrower in), with
+/// the app's views (`children`) over it, reporting each code that comes
+/// into view (`onScan`). It reads the whole view, or the part a
+/// [`ScanArea`] among its children covers. It draws nothing over the
+/// camera itself: the scan frame, its mask and the highlights are the
+/// app's, placed in the view's points as codes are.
+///
+/// Each frame it reads at most one linear code (EAN, UPC, Code 128 and
+/// the like) and four 2D codes (QR, Aztec, Data Matrix, PDF417); a code of
+/// the same format and text in view twice is reported once.
+///
+/// The camera runs while `active` and the app is in the foreground; the
+/// system asks the user for it the first time. Where there is no camera to
+/// scan with (iOS for now, the desktops, the web, headless runs) the
+/// camera's place is empty and the view reports
+/// `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` when active; the children show
+/// all the same.
 #[component]
 pub fn ScannerView(props: ScannerViewProps, cx: Scope<ScannerViewEvent>) -> impl IntoElement {
+    let surface = Surface::new();
+    provide_context(surface);
+    view()
+        .overflow_hidden()
+        .element_ref(&surface.view)
+        .on_layout(move |frame: &Bounds<Points>| {
+            surface
+                .reach
+                .set(frame.size.width.0.max(frame.size.height.0));
+            surface.place();
+        })
+        .child(camera(&props, cx, surface.region))
+        .child(props.children)
+}
+
+/// The camera's layer of a [`ScannerView`], reading `region` of it.
+fn camera(
+    props: &ScannerViewProps,
+    cx: Scope<ScannerViewEvent>,
+    region: Signal<Region>,
+) -> AnyElement {
+    let ScannerViewProps {
+        active,
+        formats,
+        accessibility_label,
+        ..
+    } = *props;
     if !scans_here() {
         effect(move || {
-            if props.active.get() {
+            if active.get() {
                 // After the element is in place, where its handler hears it.
                 spawn(async move {
                     cx.emit(ScannerViewEvent::Error {
@@ -86,17 +208,21 @@ pub fn ScannerView(props: ScannerViewProps, cx: Scope<ScannerViewEvent>) -> impl
             }
         });
         return view()
-            .optional_label(move || props.accessibility_label.get())
+            .absolute()
+            .inset_0()
+            .optional_label(move || accessibility_label.get())
             .into_element();
     }
     native(VIEW_COMPONENT)
+        .absolute()
+        .inset_0()
         .prop("running", move || {
-            JsonValue::Bool(props.active.get() && lifecycle() != Lifecycle::Background)
+            JsonValue::Bool(active.get() && lifecycle() != Lifecycle::Background)
         })
-        .prop("formats", move || wire::formats_json(&props.formats.get()))
-        .prop("scanArea", move || wire::region_json(props.scan_area.get()))
+        .prop("formats", move || wire::formats_json(&formats.get()))
+        .prop("scanArea", move || wire::region_json(region.get()))
         .accessible(true)
-        .optional_label(move || props.accessibility_label.get())
+        .optional_label(move || accessibility_label.get())
         .on_native_event(move |event: &NativeEvent| match &*event.name {
             "scan" => {
                 let codes = wire::codes_of(&event.data);
@@ -110,5 +236,92 @@ pub fn ScannerView(props: ScannerViewProps, cx: Scope<ScannerViewEvent>) -> impl
             }),
             _ => {}
         })
+        .into_element()
+}
+
+/// The part of its [`ScannerView`] that is read: where it is laid out,
+/// placed by its `class` among the view's children (or deeper), is where
+/// codes are read; fewer pixels read faster. It draws nothing itself:
+/// with `maskClass` it covers the view outside it, and its children are
+/// what the app draws in it. One per view; outside a `ScannerView` it is
+/// only a view.
+///
+/// It is measured whenever it or the scanner's view is laid out anew.
+/// Its transforms do not move what is read, and the mask is drawn where
+/// it is in the tree: over the views before it, under those after.
+#[component]
+pub fn ScanArea(props: ScanAreaProps) -> impl IntoElement {
+    let surface = use_context::<Surface>();
+    let area = element_ref();
+    if let Some(surface) = surface {
+        let number = surface.areas.with(|n| {
+            *n += 1;
+            *n
+        });
+        surface.area.replace(Some((number, area)));
+        cleanup(move || {
+            if surface.area.get().is_some_and(|(n, _)| n == number) {
+                surface.area.replace(None);
+                surface.region.set(Region::WHOLE);
+            }
+        });
+    }
+    let ScanAreaProps {
+        mask_class,
+        mask_style,
+        children,
+    } = props;
+    let reach = move || surface.map_or(0.0, |s| s.reach.get());
+    view()
+        .element_ref(&area)
+        .on_layout(move |_: &Bounds<Points>| {
+            if let Some(surface) = surface {
+                surface.place();
+            }
+        })
+        .child(when(
+            move || mask_class.get().is_some() && reach() > 0.0,
+            move || {
+                [Side::Top, Side::Bottom, Side::Left, Side::Right]
+                    .map(|side| mask(side, reach, mask_class, mask_style))
+            },
+        ))
+        .child(children)
+}
+
+/// A side of a [`ScanArea`].
+#[derive(Clone, Copy)]
+enum Side {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// The mask beyond `side` of a [`ScanArea`], `reach` points out from it;
+/// the top and bottom ones as wide as the view, the left and right ones
+/// as high as the area, so the four do not overlap.
+fn mask(
+    side: Side,
+    reach: impl Fn() -> f32 + 'static,
+    class: Prop<Option<SharedString>>,
+    style: Prop<Style>,
+) -> AnyElement {
+    view()
+        .absolute()
+        .style_with(move |s| {
+            let r = reach();
+            let (out, across) = (px(-r), px(r));
+            match side {
+                Side::Top => s.top(out).h(across).left(out).right(out),
+                Side::Bottom => s.bottom(out).h(across).left(out).right(out),
+                Side::Left => s.left(out).w(across).top(px(0.0)).bottom(px(0.0)),
+                Side::Right => s.right(out).w(across).top(px(0.0)).bottom(px(0.0)),
+            }
+        })
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .app_class(class)
+        .inline_style(style)
         .into_element()
 }

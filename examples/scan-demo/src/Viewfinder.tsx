@@ -1,8 +1,8 @@
-import { cleanup, computed, createMotion, safeArea, signal, Text, View } from "nsh";
+import { cleanup, createMotion, safeArea, signal, Text, View } from "nsh";
 import { Haptics } from "nsh/mobile";
-import { type DetectedBarcode, ScannerView } from "nsh-scanner";
+import { type DetectedBarcode, ScanArea, ScannerView } from "nsh-scanner";
 import { ResultSheet } from "./ResultSheet";
-import { codeKey, highlightBox, type ScanFrame, scanFormats, scanFrame, withCodes } from "./scan";
+import { codeKey, highlightBox, scanFormats, withCodes } from "./scan";
 import { Button, duration, Icon, motion } from "./ui";
 
 /** How long the highlights of a code just read show before the result sheet opens (ms). */
@@ -21,12 +21,6 @@ const problems: Record<CameraProblem, { title: string; description: string }> = 
  * can answer (access refused, no camera) go to `onDenied` and `onUnavailable`.
  */
 export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => void }) {
-  const size = signal<{ width: number; height: number } | null>(null);
-  const frame = computed(() => {
-    const view = size();
-    return view ? scanFrame(view, safeArea()) : null;
-  });
-
   const cameraOn = signal(true);
   const problem = signal<CameraProblem | null>(null);
   const sheetOpen = signal(false);
@@ -67,28 +61,23 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   };
 
   return (
-    <View class="flex-1 bg-camera" onLayout={(e) => size.set(e.bounds.size)}>
-      <If when={frame()}>
-        {(f) => (
-          <>
-            <ScannerView
-              class="absolute inset-0"
-              active={cameraOn() && !sheetOpen()}
-              formats={scanFormats}
-              scanArea={f().region}
-              accessibilityLabel="Camera viewfinder"
-              onScan={onScan}
-              onError={onError}
-            />
-            <Reticle frame={f} />
-          </>
-        )}
-      </If>
-      <View class="pointer-events-none absolute inset-0" style={hitsLayer.style} accessibilityElementsHidden>
-        <Each of={hits()} key={codeKey}>
-          {(code) => <Highlight code={code} />}
-        </Each>
-      </View>
+    <View class="flex-1 bg-camera">
+      {/* The frame is centered in what the system's insets leave, with room for the hint above and below it. */}
+      <ScannerView
+        class="absolute inset-0 items-center justify-center pb-[calc(env(safe-area-inset-bottom)+56px)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[calc(env(safe-area-inset-top)+56px)]"
+        active={cameraOn() && !sheetOpen()}
+        formats={scanFormats}
+        accessibilityLabel="Camera viewfinder"
+        onScan={onScan}
+        onError={onError}
+      >
+        <Reticle />
+        <View class="pointer-events-none absolute inset-0" style={hitsLayer.style} accessibilityElementsHidden>
+          <Each of={hits()} key={codeKey}>
+            {(code) => <Highlight code={code} />}
+          </Each>
+        </View>
+      </ScannerView>
       <If when={problem()}>{(kind) => <Notice kind={kind()} onRetry={retry} />}</If>
       <ResultSheet
         open={sheetOpen()}
@@ -99,40 +88,32 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   );
 }
 
-/** The scrim outside the scan frame, the frame's corner brackets and the hint under it. */
-function Reticle(props: { frame: () => ScanFrame }) {
+/**
+ * The scan frame: what the camera reads, with the scrim outside it, its corner brackets and the hint under it.
+ * Portrait gets a square across most of the width; landscape a frame as tall as the room and up to 1.5 times as
+ * wide, which barcodes fill better.
+ */
+function Reticle() {
   const scrim = createMotion({ enter: motion.fade() });
   const brackets = createMotion({ enter: motion.settle() });
   const hint = createMotion({ enter: motion.rise(duration.fast) });
-  const rect = () => props.frame().rect;
   return (
-    <View class="pointer-events-none absolute inset-0">
-      <View class="absolute inset-0" style={scrim.style} accessibilityElementsHidden>
-        <View class="absolute inset-x-0 top-0 bg-scrim" style={{ height: rect().y }} />
-        <View class="absolute inset-x-0 bottom-0 bg-scrim" style={{ top: rect().y + rect().height }} />
-        <View class="absolute left-0 bg-scrim" style={{ top: rect().y, height: rect().height, width: rect().x }} />
-        <View
-          class="absolute right-0 bg-scrim"
-          style={{ top: rect().y, height: rect().height, left: rect().x + rect().width }}
-        />
-      </View>
-      <View
-        class="absolute"
-        style={{ left: rect().x, top: rect().y, width: rect().width, height: rect().height, ...brackets.style }}
-        accessibilityElementsHidden
-      >
+    <ScanArea
+      testID="scan-frame"
+      class="pointer-events-none aspect-square w-[72%] landscape:aspect-3/2 landscape:h-full landscape:max-w-[72%] landscape:w-auto"
+      maskClass="bg-scrim"
+      maskStyle={scrim.style}
+    >
+      <View class="absolute inset-0" style={brackets.style} accessibilityElementsHidden>
         <View class="absolute left-0 top-0 size-8 rounded-tl-(--radius) border-l-4 border-t-4 border-scan-frame" />
         <View class="absolute right-0 top-0 size-8 rounded-tr-(--radius) border-r-4 border-t-4 border-scan-frame" />
         <View class="absolute bottom-0 left-0 size-8 rounded-bl-(--radius) border-b-4 border-l-4 border-scan-frame" />
         <View class="absolute bottom-0 right-0 size-8 rounded-br-(--radius) border-b-4 border-r-4 border-scan-frame" />
       </View>
-      <View
-        class="absolute inset-x-0 items-center px-6 pt-4"
-        style={{ top: rect().y + rect().height, ...hint.style }}
-      >
+      <View class="absolute inset-x-0 top-full items-center pt-4" style={hint.style}>
         <Text class="text-center text-base font-medium text-on-camera">Point at a QR code or barcode</Text>
       </View>
-    </View>
+    </ScanArea>
   );
 }
 

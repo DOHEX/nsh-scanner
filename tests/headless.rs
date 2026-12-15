@@ -15,7 +15,7 @@ use nsh_core::{
     prelude::*,
 };
 use nsh_engine::{Engine, EngineConfig, Environment, MountSink};
-use nsh_scanner::{BarcodeFormat, Region, ScannerViewEvent, VIEW_COMPONENT, scanner_view};
+use nsh_scanner::{BarcodeFormat, ScannerViewEvent, VIEW_COMPONENT, scan_area, scanner_view};
 use serde_json::{Value, json};
 
 struct ChannelSink(Sender<MountBatch>);
@@ -34,11 +34,19 @@ fn environment(os: Os, lifecycle: Lifecycle) -> Environment {
     }
 }
 
-/// Runs `root` on a phone of `os`, in the foreground.
+/// A phone's screen held upright, in points; turned, the two swap.
+const PORTRAIT: (f32, f32) = (400.0, 800.0);
+
+fn size((width, height): (f32, f32)) -> Size<Points> {
+    Size::new(px(width), px(height))
+}
+
+/// Runs `root` on a phone of `os` held upright, in the foreground.
 fn start(root: Root, os: Os) -> (Engine, Receiver<MountBatch>) {
     let (tx, rx) = channel();
     let config = EngineConfig {
         environment: environment(os, Lifecycle::Active),
+        viewport: size(PORTRAIT),
         ..EngineConfig::new(root)
     };
     let engine = Engine::start(config, || ApproxTextEngine, ChannelSink(tx)).unwrap();
@@ -97,6 +105,47 @@ fn sent(batch: &MountBatch, id: u32, key: &str) -> bool {
     prop(std::slice::from_ref(batch), id, key).is_some()
 }
 
+/// Whether `json` is the region `wanted` (`[x, y, width, height]`).
+fn is_region(json: Option<&Value>, wanted: [f64; 4]) -> bool {
+    json.is_some_and(|region| {
+        ["x", "y", "width", "height"]
+            .iter()
+            .zip(wanted)
+            .all(|(key, wanted)| {
+                region[key]
+                    .as_f64()
+                    .is_some_and(|value| (value - wanted).abs() < 1e-4)
+            })
+    })
+}
+
+/// The batches until the camera `id` reads `wanted` of its view.
+fn until_region(rx: &Receiver<MountBatch>, id: u32, wanted: [f64; 4]) -> Vec<MountBatch> {
+    until(rx, |batch| {
+        is_region(
+            prop(std::slice::from_ref(batch), id, "scanArea").as_ref(),
+            wanted,
+        )
+    })
+}
+
+/// The frames views took in `batches`, as `[x, y, width, height]`.
+fn frames(batches: &[MountBatch]) -> Vec<[f32; 4]> {
+    batches
+        .iter()
+        .flat_map(|batch| &batch.items)
+        .filter_map(|item| match item {
+            MountItem::Frame { frame, .. } => Some([
+                frame.origin.x.0,
+                frame.origin.y.0,
+                frame.size.width.0,
+                frame.size.height.0,
+            ]),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The camera's native view emitting `name` with `data`.
 fn native_event(engine: &Engine, id: u32, name: &str, data: Value) {
     engine.control().dispatch_event(
@@ -109,18 +158,29 @@ fn native_event(engine: &Engine, id: u32, name: &str, data: Value) {
     );
 }
 
-/// A scan screen: it scans QR and EAN-13 codes in a frame across the
-/// middle, shows what it heard, and stops the camera at the first code.
+/// A scan screen: it scans QR and EAN-13 codes in a square frame, masked
+/// around, at the top of a box centered in the camera's view (the frame
+/// is not the view's child), shows what it heard, and stops the camera at
+/// the first code.
 #[component]
 fn ScanScreen() -> impl IntoElement {
     let active = signal(true);
     let heard = signal(String::from("Waiting"));
     view()
+        .size_full()
         .child(
             scanner_view()
+                .flex_1()
+                .items_center()
+                .justify_center()
                 .active(move || active.get())
                 .formats(vec![BarcodeFormat::QrCode, BarcodeFormat::Ean13])
-                .scan_area(Region::new(0.1, 0.3, 0.8, 0.4))
+                .child(
+                    view()
+                        .w(px(320.0))
+                        .h(px(400.0))
+                        .child(scan_area().w(px(320.0)).h(px(320.0)).mask_class("bg-black")),
+                )
                 .on_scan(move |event: &ScannerViewEvent| {
                     if let ScannerViewEvent::Scan { codes } = event {
                         let code = &codes[0];
@@ -140,12 +200,33 @@ fn ScanScreen() -> impl IntoElement {
                     }
                 }),
         )
-        .child(text(move || heard.get()))
+        .child(text(move || heard.get()).absolute().bottom(px(0.0)))
 }
 
-/// On Android the view is the camera: its formats and scan area reach the
-/// camera, a code the camera reads comes back as `onScan`, placed in the
-/// view, and the app stopping at it stops the camera.
+/// A camera with a scan frame until the first code, then without one.
+#[component]
+fn FrameUntilScan() -> impl IntoElement {
+    let framed = signal(true);
+    scanner_view()
+        .size_full()
+        .on_scan(move |_: &ScannerViewEvent| framed.set(false))
+        .child(when(
+            move || framed.get(),
+            || {
+                scan_area()
+                    .absolute()
+                    .left(px(40.0))
+                    .top(px(240.0))
+                    .w(px(320.0))
+                    .h(px(320.0))
+            },
+        ))
+}
+
+/// On Android the view is the camera: its formats and the place of its
+/// scan area reach the camera, a code the camera reads comes back as
+/// `onScan`, placed in the view, and the app stopping at it stops the
+/// camera.
 #[test]
 fn on_android_the_view_is_the_camera_and_reports_the_codes_it_reads() {
     let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
@@ -158,13 +239,13 @@ fn on_android_the_view_is_the_camera_and_reports_the_codes_it_reads() {
         prop(&mounted, camera, "formats"),
         Some(json!(["qr_code", "ean_13"]))
     );
-    let area = prop(&mounted, camera, "scanArea").unwrap();
-    for (key, wanted) in [("x", 0.1), ("y", 0.3), ("width", 0.8), ("height", 0.4)] {
-        assert!(
-            (area[key].as_f64().unwrap() - wanted).abs() < 1e-6,
-            "{area}"
-        );
-    }
+    // The box is centered in the view, the frame at the top of the box.
+    let wanted = [0.1, 0.25, 0.8, 0.4];
+    let placed = until_region(&rx, camera, wanted);
+    assert!(is_region(
+        prop(&placed, camera, "scanArea").as_ref(),
+        wanted
+    ));
 
     native_event(
         &engine,
@@ -188,6 +269,74 @@ fn on_android_the_view_is_the_camera_and_reports_the_codes_it_reads() {
         "onScan heard the code"
     );
     assert_eq!(prop(&heard, camera, "running"), Some(json!(false)));
+}
+
+/// The scan area is read where it is laid out: when the phone turns, the
+/// view's new shape moves the frame in it (the frame's own place in its
+/// parent stays) and the camera reads the frame's new place; with no
+/// frame any more, the camera reads the whole view.
+#[test]
+fn the_area_read_follows_the_frame() {
+    let (engine, rx) = start(Root::of::<FrameUntilScan>(), Os::Android);
+    let mounted = until(&rx, |batch| {
+        !cameras(std::slice::from_ref(batch)).is_empty()
+    });
+    let camera = cameras(&mounted)[0];
+    let placed = until_region(&rx, camera, [0.1, 0.3, 0.8, 0.4]);
+    assert!(is_region(
+        prop(&placed, camera, "scanArea").as_ref(),
+        [0.1, 0.3, 0.8, 0.4]
+    ));
+
+    engine.control().resize(size((PORTRAIT.1, PORTRAIT.0)));
+    let turned = until_region(&rx, camera, [0.05, 0.6, 0.4, 0.8]);
+    assert!(is_region(
+        prop(&turned, camera, "scanArea").as_ref(),
+        [0.05, 0.6, 0.4, 0.8]
+    ));
+
+    native_event(
+        &engine,
+        camera,
+        "scan",
+        json!({ "codes": [{
+            "rawValue": "x",
+            "format": "qr_code",
+            "boundingBox": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
+            "points": [],
+        }] }),
+    );
+    let gone = until_region(&rx, camera, [0.0, 0.0, 1.0, 1.0]);
+    assert!(is_region(
+        prop(&gone, camera, "scanArea").as_ref(),
+        [0.0, 0.0, 1.0, 1.0]
+    ));
+}
+
+/// The mask covers the view around the scan area: four views beside the
+/// area's sides, reaching the view's longer side out from it, the top and
+/// bottom ones across the whole width and the side ones as high as the
+/// area, so none overlap. It is the app's look, so it shows where there is
+/// no camera too; without `maskClass` there is none.
+#[test]
+fn the_mask_covers_the_view_around_the_area() {
+    for os in [Os::Android, Os::Ios] {
+        let (_engine, rx) = start(Root::of::<ScanScreen>(), os);
+        let batches = until(&rx, |_| false);
+        let laid = frames(&batches);
+        let reach = PORTRAIT.1;
+        for wanted in [
+            [-reach, -reach, 320.0 + 2.0 * reach, reach],
+            [-reach, 320.0, 320.0 + 2.0 * reach, reach],
+            [-reach, 0.0, reach, 320.0],
+            [320.0, 0.0, reach, 320.0],
+        ] {
+            assert!(laid.contains(&wanted), "{os:?}: no {wanted:?} in {laid:?}");
+        }
+    }
+    let (_engine, rx) = start(Root::of::<FrameUntilScan>(), Os::Android);
+    let laid = frames(&until(&rx, |_| false));
+    assert!(!laid.iter().any(|frame| frame[2] >= PORTRAIT.1), "{laid:?}");
 }
 
 /// The camera stops while the app is in the background, not while the
@@ -260,8 +409,10 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         "export declare const ScannerView: ((props: ScannerViewProps) => JSX.Element);",
         "  active?: boolean;",
         "  formats?: (BarcodeFormat)[];",
-        "  scanArea?: Region;",
         "  accessibilityLabel?: string | null;",
+        "  children?: JSX.Element;",
+        "export declare const ScanArea: ((props: ScanAreaProps) => JSX.Element);",
+        "  maskClass?: string | null;",
         "  onScan?: (event: { codes: (DetectedBarcode)[] }) => void;",
         "  onError?: (event: { code: string; message: string }) => void;",
         "export type BarcodeFormat = \"aztec\" | \"code_128\" | \"code_39\" | \"code_93\" | \"codabar\" | \"data_matrix\" | \"ean_13\" | \"ean_8\" | \"itf\" | \"pdf417\" | \"qr_code\" | \"upc_a\" | \"upc_e\";",
@@ -277,6 +428,7 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
     ] {
         assert!(declared.contains(wanted), "no {wanted} in\n{declared}");
     }
+    assert!(!declared.contains("scanArea?:"), "{declared}");
     // The names TS has are those the camera's native view reads.
     for format in [
         BarcodeFormat::QrCode,
