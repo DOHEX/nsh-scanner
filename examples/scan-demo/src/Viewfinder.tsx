@@ -5,6 +5,12 @@ import { ResultSheet } from "./ResultSheet";
 import { codeKey, codeLabel, highlightBox, MARKER_TARGET, type MarkerSpot, markerSpots, scanFormats } from "./scan";
 import { Button, duration, Icon, IconButton, motion } from "./ui";
 
+/**
+ * How long the camera runs on after the first code is read before it holds its frame (ms): the other codes the user
+ * is framing come in meanwhile, and the frame held is the newest with codes.
+ */
+const SETTLE = 300;
+
 /** How long the highlights of a code just read show before the result sheet opens (ms). */
 const HIGHLIGHT_HOLD = 500;
 
@@ -22,10 +28,12 @@ const problems: Record<CameraProblem, { title: string; description: string }> = 
 };
 
 /**
- * The live camera with its scan frame. Reading a code holds the camera's frame until the result sheet closes,
- * highlights the code in the held frame, then opens the sheet with it; several codes in the held frame are marked
- * for the user to choose one, or cancel. The camera's failures show over it; the ones only the screen can answer
- * (access refused, no camera) go to `onDenied` and `onUnavailable`.
+ * The live camera with its scan frame. Reading a code holds the camera's frame a moment later (`SETTLE`) until the
+ * result sheet closes, highlights the code in the held frame, then opens the sheet with it; several codes in the held
+ * frame are marked for the user to choose one, or cancel, and closing the sheet of the code chosen brings the choice
+ * back ("Scan Again" goes live). What is drawn over the held frame moves with it when the phone turns. The camera's
+ * failures show over it; the ones only the screen can answer (access refused, no camera) go to `onDenied` and
+ * `onUnavailable`.
  */
 export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => void }) {
   const cameraOn = signal(true);
@@ -35,6 +43,9 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   const held = signal(false);
   /** The codes read, for the sheet when the held frame shows none (they moved out of the frame). */
   let read: DetectedBarcode[] = [];
+  /** The camera runs on after a code was read, until it holds its frame. */
+  let settle: number | undefined;
+  cleanup(() => clearTimeout(settle));
   const hits = signal<DetectedBarcode[]>([]);
   const results = signal<DetectedBarcode[]>([]);
   const hitsLayer = createMotion();
@@ -45,6 +56,12 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   const picker = createMotion();
   /** A choice was taken: its markers are leaving. */
   let settling = false;
+  /** The markers leaving after a choice, until they are gone. */
+  let leaving = Promise.resolve();
+  /** The sheet shows a code chosen among several: closing it brings the choice back. */
+  let chose = false;
+  /** The codes of the held frame, where it shows them now, for the choice to come back with. */
+  let heldCodes: DetectedBarcode[] = [];
   /** The codes the user turned down, by key, with when they may be taken again (ms since the epoch). */
   const declined = new Map<string, number>();
   const wanted = (codes: DetectedBarcode[]) => {
@@ -61,13 +78,22 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     hitsLayer.reset();
   };
 
+  const hold = () => {
+    settle = undefined;
+    held.set(true);
+    Haptics.notification("success");
+  };
+
   const onScan = (event: { codes: DetectedBarcode[] }) => {
     if (held()) return;
     const codes = wanted(event.codes);
     if (codes.length === 0) return;
+    if (settle !== undefined) {
+      read = [...read, ...codes];
+      return;
+    }
     read = codes;
-    held.set(true);
-    Haptics.notification("success");
+    settle = setTimeout(hold, SETTLE);
   };
 
   // Highlighted where the held frame shows it; several are marked to choose from. A held frame showing none gets no
@@ -75,6 +101,7 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   const onPaused = (event: { codes: DetectedBarcode[] }) => {
     if (!held() || sheetOpen()) return;
     const codes = wanted(event.codes);
+    heldCodes = codes;
     if (codes.length === 0) {
       void showResults(read);
       return;
@@ -88,16 +115,50 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     reveal = setTimeout(() => void showResults(codes), HIGHLIGHT_HOLD);
   };
 
+  // The phone turned while held: the frame turns with it, and what is drawn over it moves to its codes' new places.
+  const onPausedLayout = (event: { codes: DetectedBarcode[] }) => {
+    if (!held()) return;
+    const codes = wanted(event.codes);
+    heldCodes = codes;
+    if (settling) return;
+    if (picks().length > 0) picks.set(codes);
+    else if (hits().length > 0) hits.set(codes);
+  };
+
   // The sheet opens with the code chosen while the markers leave.
-  const choose = async (code: DetectedBarcode) => {
+  const choose = (code: DetectedBarcode) => {
     if (settling) return;
     settling = true;
+    chose = true;
     results.set([code]);
     sheetOpen.set(true);
-    await picker.play(motion.leave());
-    picks.set([]);
-    picker.reset();
-    settling = false;
+    leaving = (async () => {
+      await picker.play(motion.leave());
+      picks.set([]);
+      picker.reset();
+      settling = false;
+    })();
+  };
+
+  // Closing the sheet of a code chosen among several brings the choice back, over the same held frame; else the
+  // camera goes on.
+  const dismiss = async () => {
+    sheetOpen.set(false);
+    if (!chose) {
+      held.set(false);
+      return;
+    }
+    chose = false;
+    await leaving;
+    if (!held()) return;
+    picks.set(heldCodes);
+    announce(`${heldCodes.length} codes. Choose one.`);
+  };
+
+  const scanAgain = () => {
+    chose = false;
+    sheetOpen.set(false);
+    held.set(false);
   };
 
   // The camera goes on once the markers left, with the codes turned down left alone a while.
@@ -121,6 +182,8 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   });
 
   const onError = (event: { code: string }) => {
+    clearTimeout(settle);
+    settle = undefined;
     if (event.code === "EACCES") props.onDenied();
     else if (event.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") props.onUnavailable();
     else problem.set(event.code === "EBUSY" ? "busy" : "failed");
@@ -146,6 +209,7 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
         accessibilityLabel="Camera viewfinder"
         onScan={onScan}
         onPaused={onPaused}
+        onPausedLayout={onPausedLayout}
         onError={onError}
       >
         <Reticle choosing={picks().length > 0} />
@@ -158,7 +222,7 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
           <View class="absolute inset-0" style={picker.style}>
             <Each of={markerSpots(picks())} key={(spot) => codeKey(spot.code)}>
               {(spot, index) => (
-                <Marker spot={spot()} delay={index() * MARKER_STAGGER} onPress={() => void choose(spot().code)} />
+                <Marker spot={spot()} delay={index() * MARKER_STAGGER} onPress={() => choose(spot().code)} />
               )}
             </Each>
             <CancelChoice delay={(picks().length - 1) * MARKER_STAGGER} onPress={() => void cancel()} />
@@ -166,14 +230,7 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
         </If>
       </ScannerView>
       <If when={problem()}>{(kind) => <Notice kind={kind()} onRetry={retry} />}</If>
-      <ResultSheet
-        open={sheetOpen()}
-        codes={results()}
-        onClose={() => {
-          sheetOpen.set(false);
-          held.set(false);
-        }}
-      />
+      <ResultSheet open={sheetOpen()} codes={results()} onDismiss={() => void dismiss()} onScanAgain={scanAgain} />
     </View>
   );
 }

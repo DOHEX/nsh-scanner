@@ -10,8 +10,10 @@ const COPIED_HOLD = 2000;
 export function ResultSheet(props: {
   open: boolean;
   codes: DetectedBarcode[];
-  /** The sheet closed (or "Scan Again" was pressed): the camera runs again. */
-  onClose: () => void;
+  /** The sheet closed by a swipe down, the backdrop or back: the step before it comes back. */
+  onDismiss: () => void;
+  /** "Scan Again" was pressed: the camera runs again. */
+  onScanAgain: () => void;
 }) {
   const copied = signal<string | null>(null);
   let resetCopied: number | undefined;
@@ -41,11 +43,11 @@ export function ResultSheet(props: {
     <Sheet
       open={props.open}
       onOpenChange={(isOpen) => {
-        if (!isOpen) props.onClose();
+        if (!isOpen) props.onDismiss();
       }}
       title={title()}
       footer={
-        <Button class="w-full" variant={hasLink() ? "secondary" : "primary"} onPress={props.onClose}>
+        <Button class="w-full" variant={hasLink() ? "secondary" : "primary"} onPress={props.onScanAgain}>
           Scan Again
         </Button>
       }

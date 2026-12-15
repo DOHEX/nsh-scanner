@@ -71,12 +71,14 @@ at once; every state stays understandable without motion.
 | Scanning arriving (after Allow Camera or after returning from Settings) | Scrim fades in `base`, out; brackets settle from 1.08 to 1 while fading in, `slow`, out; hint rises 8pt and fades in, `slow`, out, after `fast` | At once |
 | Camera preview | No motion: the live camera is the motion | Same |
 | Scan frame after rotation | No motion: the frame (`ScanArea`) and its scrim follow the system's rotation in the same layout, by their `portrait`/`landscape` classes | Same |
-| Code read | Success haptic at the read; the camera holds its frame (`paused`) until the sheet closes, and the highlight box of the one code in the held frame (`onPaused`) scales 0.94 to 1 and fades in over it, `fast`, soft; a held frame with no codes gets no box, and the sheet opens at once | Box at once |
+| Code read | The camera runs on for 300 ms, so the other codes being framed come in; then it holds its frame (`paused`) until the sheet closes, with the success haptic, and the highlight box of the one code in the held frame (`onPaused`) scales 0.94 to 1 and fades in over it, `fast`, soft; a held frame with no codes gets no box, and the sheet opens at once | Box at once |
+| Held frame after rotation | No motion: the held frame turns with the display, and the highlight box or the markers move to their codes' new places at once (`onPausedLayout`) | Same |
 | Highlights leaving as the sheet opens | One layer fades out, `base`, in | At once |
 | Several codes in the held frame | The camera holds; a marker (an `IconButton`, arrow glyph) on each code's center, at least 56pt apart, pops in: scale 0.94 to 1 and fade, `fast`, soft, 40 ms apart in reading order; the Cancel button pops in with the last; the hint under the frame changes to "Choose a code"; the count is announced | Markers, Cancel and hint at once |
 | Hint text changes (scanning ↔ choosing) | The new text rises 4pt and fades in, `base`, out | At once |
 | Press on an `IconButton` (a marker, Cancel) | Transition: scale to 0.95 (`press-scale-icon`) and a deeper fill, `fast`, soft | Fill deepens, no scale, instant |
 | A code chosen | The sheet opens with that code (the `Sheet`'s own); markers and Cancel fade out as one layer, `base`, in | At once |
+| The sheet of a chosen code closed (swipe down, backdrop, back) | The `Sheet`'s own close; the choice comes back over the same held frame: markers and Cancel pop in as they first did, and the count is announced. Scan Again goes live instead | Markers and Cancel at once |
 | Cancel (the button or Android back) | Markers and Cancel fade out as one layer, `base`, in; then the camera goes live (no motion: the preview replaces the held frame) and the codes turned down are not taken again for 2 s, while the camera tells them anew | At once |
 | Result sheet opens / closes | The `Sheet`'s own: slides from the bottom while its backdrop (`scrim`) fades | The sheet's own, at once |
 | Copy to Copied | Glyph swap in `Button`: Copy shrinks and fades out `fast`, Check grows in `base`; swaps back after 2 s | At once |
