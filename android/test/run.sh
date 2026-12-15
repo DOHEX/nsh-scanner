@@ -99,7 +99,8 @@ cp "$out/dex/classes.dex" "$out/apk/"
 # -g: with the camera's permission.
 "$adb" install -r -t -g "$out/tests.apk" >/dev/null
 "$adb" logcat -c || true
-"$adb" shell am instrument -w "$package/.Runner" | tr -d '\r' >"$out/result"
+# -r: the result code too, which only the raw form prints.
+"$adb" shell am instrument -w -r "$package/.Runner" | tr -d '\r' >"$out/result"
 cat "$out/result"
 if grep -q '^OK (' "$out/result" && grep -q '^INSTRUMENTATION_CODE: -1$' "$out/result"; then
     exit 0
