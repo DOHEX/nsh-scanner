@@ -3,11 +3,26 @@ name = "nsh-scanner"
 description = "Live barcode and QR code scanning for Native Shell (NSH) apps, as an nshm: the camera's preview in the layout, codes decoded in Rust."
 version = "0.1.0"
 edition = "2024"
+# nsh-core 0.9's: no lower is possible. CI checks it.
 rust-version = "1.97"
 license = "Apache-2.0"
+repository = "https://github.com/DOHEX/nsh-scanner"
+readme = "README.md"
 keywords = ["nshm", "nsh", "barcode", "qrcode", "scanner"]
 categories = ["gui", "multimedia::images"]
-exclude = ["tests/fixtures", "examples/scan-demo"]
+# What the crate needs to build in an app, its docs, and the Java sources
+# of its jar. The tests, the benchmark and the demo app need the repository
+# (the fixtures), and the agent skills are the repository's alone.
+include = [
+    "/src/**/*.rs",
+    "/android/java/**/*.java",
+    "/android/.java-version",
+    "/android/build.sh",
+    "/android/nsh-scanner.jar",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+]
 
 [dependencies]
 nsh-core = "0.9"
