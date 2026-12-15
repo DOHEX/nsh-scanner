@@ -159,8 +159,8 @@ const held = signal(false);
 Draw over the held frame from `onPaused`'s codes: `onScan`'s may be a frame or two earlier and have moved. When
 `onPaused` has none, there is nothing to draw over: show `onScan`'s codes without highlights.
 
-[`examples/scan-demo`](examples/scan-demo) is a complete app: permission screen, scan frame, highlights and a result
-sheet.
+[`examples/scan-demo`](examples/scan-demo) is a complete app: permission screen, scan frame, highlights, a marker on
+each of several codes to choose one, and a result sheet.
 
 ## Rust
 

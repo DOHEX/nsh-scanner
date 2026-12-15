@@ -3,6 +3,7 @@ import * as lucide from "./glyphs";
 import { motion } from "./motion";
 
 const glyphs = {
+  "arrow-right": lucide.ArrowRight,
   barcode: lucide.Barcode,
   camera: lucide.Camera,
   "camera-off": lucide.CameraOff,
@@ -14,6 +15,7 @@ const glyphs = {
   "refresh-cw": lucide.RefreshCw,
   settings: lucide.Settings,
   "triangle-alert": lucide.TriangleAlert,
+  x: lucide.X,
 };
 
 export type IconName = keyof typeof glyphs;
@@ -27,6 +29,7 @@ export type IconTone =
   | "secondary-foreground"
   | "on-camera"
   | "detected"
+  | "detected-foreground"
   | "destructive";
 
 const sizes: Record<IconSize, string> = { sm: "size-4", md: "size-5", lg: "size-6", xl: "size-10" };

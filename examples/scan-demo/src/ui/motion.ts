@@ -59,11 +59,18 @@ export const motion = {
     easing: easing.out,
     keyframes: { opacity: [0, 1] },
   }),
-  /** A highlight appearing. */
-  pop: (): MotionSpec => ({
+  /** A highlight or a marker appearing. */
+  pop: (delay = 0): MotionSpec => ({
     duration: duration.fast,
+    delay,
     easing: easing.soft,
     keyframes: { opacity: [0, 1], scale: [scale.enter, 1] },
+  }),
+  /** A label's new text: rises a little and fades in. */
+  relabel: (): MotionSpec => ({
+    duration: duration.base,
+    easing: easing.out,
+    keyframes: { opacity: [0, 1], translateY: [distance.sm, 0] },
   }),
   /** Something leaving. */
   leave: (): MotionSpec => ({

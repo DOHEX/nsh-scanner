@@ -1,4 +1,5 @@
 export { Button } from "./Button";
+export { IconButton } from "./IconButton";
 export { EmptyState } from "./EmptyState";
 export { Icon } from "./Icon";
 export { distance, duration, easing, motion, scale, transition } from "./motion";

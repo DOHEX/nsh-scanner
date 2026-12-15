@@ -10,7 +10,7 @@ the camera is the content, everything else stays out of its way. Mobile family o
 | --- | --- |
 | Color, radius, press scale | `theme.json` (light and dark), read as token classes (`bg-primary`) or `token()` |
 | Duration, easing, distance, enter specs | `src/ui/motion.ts` |
-| Styled controls (wrap `nsh/base`) | `src/ui/`: `Icon`, `Button`, `Sheet`, `Toast`, `EmptyState` |
+| Styled controls (wrap `nsh/base`) | `src/ui/`: `Icon`, `Button`, `IconButton`, `Sheet`, `Toast`, `EmptyState` |
 | Feature | `src/ScanScreen.tsx`, with `src/scan.ts` (pure helpers) |
 
 Features import `src/ui`, never `nsh/base`, and write no colors, radii, font sizes or per-control padding.
@@ -28,7 +28,8 @@ camera, which look the same in both appearances because the camera does not chan
 | `scan-frame` | The corner brackets of the scan frame |
 | `on-camera` | Text and icons over the camera |
 | `camera-surface` | A panel over the camera (the camera-problem notice) |
-| `detected` | The highlight of a code just read |
+| `detected` | The highlight of a code just read, and the marker of a code to choose |
+| `detected-foreground` | The glyph on a code's marker |
 
 **Type.** System font. `text-base` (16, body, buttons, descriptions), `text-xl` (titles), `text-sm` only for the
 format caption in a code row. Two weights: regular and `font-medium` / `font-semibold` for titles.
@@ -40,7 +41,8 @@ and empty-state badge, `rounded-(--radius-sm)` (6) detection boxes; `rounded-ful
 
 **Icons.** Lucide (SVG, `src/ui/glyphs.ts`) through `Icon`, tinted from tokens; sizes 16 / 20 / 24 / 40.
 
-**Sizes.** Button `sm` 44, `md` 48 (default), `lg` 56.
+**Sizes.** Button `sm` 44, `md` 48 (default), `lg` 56. `IconButton` (a circle) `sm` drawn 40 with a 48dp target,
+`md` 48 (default).
 
 **Motion tokens** (`src/ui/motion.ts`, values in ms / pt):
 
@@ -52,7 +54,7 @@ and empty-state badge, `rounded-(--radius-sm)` (6) detection boxes; `rounded-ful
 | `slow` | 360 | A state or the frame arriving |
 | easings | out, in, in-out, soft `cubic-bezier(0.22, 1, 0.36, 1)` | out for entering, in for leaving, soft for presses |
 | distance | 4 / 8 / 16 | Rise of a label / of content / of a surface |
-| scale | press 0.97 (`press-scale`), enter 0.94, frame 1.08 | |
+| scale | press 0.97 (`press-scale`), icon button 0.95 (`press-scale-icon`), enter 0.94, frame 1.08 | |
 
 ## Motion inventory: scan screen
 
@@ -69,8 +71,13 @@ at once; every state stays understandable without motion.
 | Scanning arriving (after Allow Camera or after returning from Settings) | Scrim fades in `base`, out; brackets settle from 1.08 to 1 while fading in, `slow`, out; hint rises 8pt and fades in, `slow`, out, after `fast` | At once |
 | Camera preview | No motion: the live camera is the motion | Same |
 | Scan frame after rotation | No motion: the frame (`ScanArea`) and its scrim follow the system's rotation in the same layout, by their `portrait`/`landscape` classes | Same |
-| Code read | Success haptic at the read; the camera holds its frame (`paused`) until the sheet closes, and the highlight boxes of the codes in the held frame (`onPaused`) scale 0.94 to 1 and fade in over it, `fast`, soft; a held frame with no codes gets no boxes, and the sheet opens at once | Boxes at once |
+| Code read | Success haptic at the read; the camera holds its frame (`paused`) until the sheet closes, and the highlight box of the one code in the held frame (`onPaused`) scales 0.94 to 1 and fades in over it, `fast`, soft; a held frame with no codes gets no box, and the sheet opens at once | Box at once |
 | Highlights leaving as the sheet opens | One layer fades out, `base`, in | At once |
+| Several codes in the held frame | The camera holds; a marker (an `IconButton`, arrow glyph) on each code's center, at least 56pt apart, pops in: scale 0.94 to 1 and fade, `fast`, soft, 40 ms apart in reading order; the Cancel button pops in with the last; the hint under the frame changes to "Choose a code"; the count is announced | Markers, Cancel and hint at once |
+| Hint text changes (scanning ↔ choosing) | The new text rises 4pt and fades in, `base`, out | At once |
+| Press on an `IconButton` (a marker, Cancel) | Transition: scale to 0.95 (`press-scale-icon`) and a deeper fill, `fast`, soft | Fill deepens, no scale, instant |
+| A code chosen | The sheet opens with that code (the `Sheet`'s own); markers and Cancel fade out as one layer, `base`, in | At once |
+| Cancel (the button or Android back) | Markers and Cancel fade out as one layer, `base`, in; then the camera goes live (no motion: the preview replaces the held frame) and the codes turned down are not taken again for 2 s, while the camera tells them anew | At once |
 | Result sheet opens / closes | The `Sheet`'s own: slides from the bottom while its backdrop (`scrim`) fades | The sheet's own, at once |
 | Copy to Copied | Glyph swap in `Button`: Copy shrinks and fades out `fast`, Check grows in `base`; swaps back after 2 s | At once |
 | "Copied" toast | `ToastStack` springs; `Toast` starts 8pt above and transparent and fades in `slow`, out; leaves fading and scaling to 0.95, `base`, in | At once |

@@ -1,12 +1,18 @@
-import { cleanup, createMotion, safeArea, signal, Text, View } from "nsh";
-import { Haptics } from "nsh/mobile";
+import { announce, cleanup, createMotion, effect, safeArea, signal, Text, View } from "nsh";
+import { BackHandler, Haptics } from "nsh/mobile";
 import { type DetectedBarcode, ScanArea, ScannerView } from "nsh-scanner";
 import { ResultSheet } from "./ResultSheet";
-import { codeKey, highlightBox, scanFormats } from "./scan";
-import { Button, duration, Icon, motion } from "./ui";
+import { codeKey, codeLabel, highlightBox, MARKER_TARGET, type MarkerSpot, markerSpots, scanFormats } from "./scan";
+import { Button, duration, Icon, IconButton, motion } from "./ui";
 
 /** How long the highlights of a code just read show before the result sheet opens (ms). */
 const HIGHLIGHT_HOLD = 500;
+
+/** How long the codes the user turned down are not taken again (ms): the camera tells those still in view anew. */
+const DECLINED_HOLD = 2000;
+
+/** How far apart the markers of the codes to choose come in, in reading order (ms). */
+const MARKER_STAGGER = 40;
 
 type CameraProblem = "busy" | "failed";
 
@@ -17,8 +23,9 @@ const problems: Record<CameraProblem, { title: string; description: string }> = 
 
 /**
  * The live camera with its scan frame. Reading a code holds the camera's frame until the result sheet closes,
- * highlights the codes in the held frame, then opens the sheet with them. The camera's failures show over it; the
- * ones only the screen can answer (access refused, no camera) go to `onDenied` and `onUnavailable`.
+ * highlights the code in the held frame, then opens the sheet with it; several codes in the held frame are marked
+ * for the user to choose one, or cancel. The camera's failures show over it; the ones only the screen can answer
+ * (access refused, no camera) go to `onDenied` and `onUnavailable`.
  */
 export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => void }) {
   const cameraOn = signal(true);
@@ -33,6 +40,17 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   const hitsLayer = createMotion();
   let reveal: number | undefined;
   cleanup(() => clearTimeout(reveal));
+  /** The codes of the held frame the user chooses among; none while not choosing. */
+  const picks = signal<DetectedBarcode[]>([]);
+  const picker = createMotion();
+  /** A choice was taken: its markers are leaving. */
+  let settling = false;
+  /** The codes the user turned down, by key, with when they may be taken again (ms since the epoch). */
+  const declined = new Map<string, number>();
+  const wanted = (codes: DetectedBarcode[]) => {
+    const now = Date.now();
+    return codes.filter((code) => (declined.get(codeKey(code)) ?? 0) <= now);
+  };
 
   const showResults = async (codes: DetectedBarcode[]) => {
     reveal = undefined;
@@ -45,22 +63,62 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
 
   const onScan = (event: { codes: DetectedBarcode[] }) => {
     if (held()) return;
-    read = event.codes;
+    const codes = wanted(event.codes);
+    if (codes.length === 0) return;
+    read = codes;
     held.set(true);
     Haptics.notification("success");
   };
 
-  // Highlighted where the held frame shows them. A held frame showing none gets no highlight (the codes read may
-  // have moved anywhere since): the sheet opens at once.
+  // Highlighted where the held frame shows it; several are marked to choose from. A held frame showing none gets no
+  // highlight (the codes read may have moved anywhere since): the sheet opens at once.
   const onPaused = (event: { codes: DetectedBarcode[] }) => {
     if (!held() || sheetOpen()) return;
-    if (event.codes.length === 0) {
+    const codes = wanted(event.codes);
+    if (codes.length === 0) {
       void showResults(read);
       return;
     }
-    hits.set(event.codes);
-    reveal = setTimeout(() => void showResults(event.codes), HIGHLIGHT_HOLD);
+    if (codes.length > 1) {
+      picks.set(codes);
+      announce(`${codes.length} codes. Choose one.`);
+      return;
+    }
+    hits.set(codes);
+    reveal = setTimeout(() => void showResults(codes), HIGHLIGHT_HOLD);
   };
+
+  // The sheet opens with the code chosen while the markers leave.
+  const choose = async (code: DetectedBarcode) => {
+    if (settling) return;
+    settling = true;
+    results.set([code]);
+    sheetOpen.set(true);
+    await picker.play(motion.leave());
+    picks.set([]);
+    picker.reset();
+    settling = false;
+  };
+
+  // The camera goes on once the markers left, with the codes turned down left alone a while.
+  const cancel = async () => {
+    if (settling) return;
+    settling = true;
+    const until = Date.now() + DECLINED_HOLD;
+    for (const code of picks()) declined.set(codeKey(code), until);
+    await picker.play(motion.leave());
+    picks.set([]);
+    picker.reset();
+    settling = false;
+    held.set(false);
+  };
+
+  // Android's back cancels a choice (the sheet, a modal, takes it first while open).
+  BackHandler.on("press", () => {
+    if (picks().length === 0) return false;
+    void cancel();
+    return true;
+  });
 
   const onError = (event: { code: string }) => {
     if (event.code === "EACCES") props.onDenied();
@@ -71,6 +129,7 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   // The camera starts again when `active` goes from false to true.
   const retry = () => {
     problem.set(null);
+    picks.set([]);
     held.set(false);
     cameraOn.set(false);
     setTimeout(() => cameraOn.set(true), duration.instant);
@@ -89,12 +148,22 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
         onPaused={onPaused}
         onError={onError}
       >
-        <Reticle />
+        <Reticle choosing={picks().length > 0} />
         <View class="pointer-events-none absolute inset-0" style={hitsLayer.style} accessibilityElementsHidden>
           <Each of={hits()} key={codeKey}>
             {(code) => <Highlight code={code} />}
           </Each>
         </View>
+        <If when={picks().length > 0}>
+          <View class="absolute inset-0" style={picker.style}>
+            <Each of={markerSpots(picks())} key={(spot) => codeKey(spot.code)}>
+              {(spot, index) => (
+                <Marker spot={spot()} delay={index() * MARKER_STAGGER} onPress={() => void choose(spot().code)} />
+              )}
+            </Each>
+            <CancelChoice delay={(picks().length - 1) * MARKER_STAGGER} onPress={() => void cancel()} />
+          </View>
+        </If>
       </ScannerView>
       <If when={problem()}>{(kind) => <Notice kind={kind()} onRetry={retry} />}</If>
       <ResultSheet
@@ -114,10 +183,20 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
  * Portrait gets a square across most of the width; landscape a frame as tall as the room and up to 1.5 times as
  * wide, which barcodes fill better.
  */
-function Reticle() {
+function Reticle(props: { choosing: boolean }) {
   const scrim = createMotion({ enter: motion.fade() });
   const brackets = createMotion({ enter: motion.settle() });
   const hint = createMotion({ enter: motion.rise(duration.fast) });
+  // The hint says what to do now: its new text rises in.
+  let first = true;
+  effect(() => {
+    void props.choosing;
+    if (first) {
+      first = false;
+      return;
+    }
+    void hint.play(motion.relabel());
+  });
   return (
     <ScanArea
       testID="scan-frame"
@@ -132,7 +211,9 @@ function Reticle() {
         <View class="absolute bottom-0 right-0 size-8 rounded-br-(--radius) border-b-4 border-r-4 border-scan-frame" />
       </View>
       <View class="absolute inset-x-0 top-full items-center pt-4" style={hint.style}>
-        <Text class="text-center text-base font-medium text-on-camera">Point at a QR code or barcode</Text>
+        <Text class="text-center text-base font-medium text-on-camera">
+          {props.choosing ? "Choose a code" : "Point at a QR code or barcode"}
+        </Text>
       </View>
     </ScanArea>
   );
@@ -147,6 +228,44 @@ function Highlight(props: { code: () => DetectedBarcode }) {
       class="absolute rounded-(--radius-sm) border-2 border-detected bg-detected/20"
       style={{ left: box().x, top: box().y, width: box().width, height: box().height, ...appear.style }}
     />
+  );
+}
+
+/** A code of the held frame to choose, marked at its center: the press opens it. */
+function Marker(props: { spot: MarkerSpot; delay: number; onPress: () => void }) {
+  const appear = createMotion({ enter: motion.pop(props.delay) });
+  return (
+    <View
+      class="absolute items-center justify-center"
+      style={{
+        left: props.spot.x - MARKER_TARGET / 2,
+        top: props.spot.y - MARKER_TARGET / 2,
+        width: MARKER_TARGET,
+        height: MARKER_TARGET,
+        ...appear.style,
+      }}
+    >
+      <IconButton
+        icon="arrow-right"
+        label={codeLabel(props.spot.code)}
+        variant="detected"
+        size="sm"
+        onPress={props.onPress}
+      />
+    </View>
+  );
+}
+
+/** Leaves the choice, in the view's top-left corner, above the scan frame. */
+function CancelChoice(props: { delay: number; onPress: () => void }) {
+  const appear = createMotion({ enter: motion.pop(props.delay) });
+  return (
+    <View
+      class="absolute left-0 top-0 pl-6 pt-1"
+      style={{ marginLeft: safeArea().left, marginTop: safeArea().top, ...appear.style }}
+    >
+      <IconButton icon="x" label="Cancel" onPress={props.onPress} />
+    </View>
   );
 }
 

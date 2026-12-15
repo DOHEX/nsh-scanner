@@ -37,6 +37,62 @@ export function codeKey(code: DetectedBarcode) {
   return `${code.format}:${code.rawValue}`;
 }
 
+/** The room of a code's marker: its touch target (points). */
+export const MARKER_TARGET = 48;
+
+/** The least distance between the centers of two code markers (points): their targets, 8 between. */
+export const MARKER_SPACING = MARKER_TARGET + 8;
+
+/** Where a code's marker goes, in the scanner view's points: its center. */
+export interface MarkerSpot {
+  code: DetectedBarcode;
+  x: number;
+  y: number;
+}
+
+/**
+ * Where the marker of each code goes: at the code's center, pushed apart from the others until no two are closer
+ * than `MARKER_SPACING`; in reading order (by row, then left to right), the order a screen reader takes them in.
+ */
+export function markerSpots(codes: DetectedBarcode[]): MarkerSpot[] {
+  const spots = codes.map((code) => ({
+    code,
+    x: code.boundingBox.x + code.boundingBox.width / 2,
+    y: code.boundingBox.y + code.boundingBox.height / 2,
+  }));
+  // A few codes at most: each pass moves every close pair apart along the line between them (sideways if they meet),
+  // half a point past the spacing, so the passes end.
+  for (let pass = 0; pass < 32; pass++) {
+    let moved = false;
+    for (let i = 0; i < spots.length; i++) {
+      for (let j = i + 1; j < spots.length; j++) {
+        const [a, b] = [spots[i], spots[j]];
+        const distance = Math.hypot(b.x - a.x, b.y - a.y);
+        if (distance >= MARKER_SPACING) continue;
+        const [ux, uy] = distance > 0 ? [(b.x - a.x) / distance, (b.y - a.y) / distance] : [1, 0];
+        const push = (MARKER_SPACING - distance) / 2 + 0.25;
+        a.x -= ux * push;
+        a.y -= uy * push;
+        b.x += ux * push;
+        b.y += uy * push;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  // Markers less than half a marker apart in height share a row.
+  return spots.sort((a, b) => (Math.abs(a.y - b.y) < MARKER_SPACING / 2 ? a.x - b.x : a.y - b.y));
+}
+
+/** The most characters of a code's text its marker's label says. */
+const LABEL_TEXT = 40;
+
+/** What a screen reader says of a code's marker: its format and the start of its text. */
+export function codeLabel(code: DetectedBarcode) {
+  const text = code.rawValue.length > LABEL_TEXT ? `${code.rawValue.slice(0, LABEL_TEXT - 1)}…` : code.rawValue;
+  return `${formatNames[code.format]}, ${text}`;
+}
+
 /** The smallest a highlight is drawn: a linear code's box has no height to see (points). */
 const MIN_HIGHLIGHT = 28;
 
