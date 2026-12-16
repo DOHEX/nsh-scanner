@@ -21,7 +21,7 @@ pub(crate) fn formats_json(formats: &[BarcodeFormat]) -> JsonValue {
 }
 
 /// The formats the element sent; names of no format are left out.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn formats_of(json: Option<&JsonValue>) -> Vec<BarcodeFormat> {
     json.and_then(JsonValue::as_array)
         .into_iter()
@@ -40,7 +40,7 @@ pub(crate) fn region_json(region: Region) -> JsonValue {
 }
 
 /// The region the element sent; the whole when it sent none.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn region_of(json: Option<&JsonValue>) -> Region {
     let Some(json) = json.filter(|json| json.is_object()) else {
         return Region::WHOLE;
@@ -54,7 +54,7 @@ pub(crate) fn region_of(json: Option<&JsonValue>) -> Region {
 }
 
 /// The data of a `scan` event: `{ codes }`.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn scan_json(codes: &[DetectedBarcode]) -> JsonValue {
     let codes: Vec<JsonValue> = codes
         .iter()
@@ -128,8 +128,9 @@ pub(crate) fn ready_of(data: &JsonValue) -> (bool, f32) {
     (torch, if zoom >= 1.0 { zoom } else { 1.0 })
 }
 
-/// The data of a `ready` event: `{ torch, maxZoom }`.
-#[cfg(test)]
+/// The data of a `ready` event: `{ torch, maxZoom }` (Android's Java
+/// builds its own).
+#[cfg(any(target_os = "ios", test))]
 pub(crate) fn ready_json(torch: bool, max_zoom: f32) -> JsonValue {
     json!({ "torch": torch, "maxZoom": max_zoom })
 }
@@ -140,7 +141,7 @@ pub(crate) fn facing_json(facing: CameraFacing) -> JsonValue {
 }
 
 /// The facing the element sent; the back camera's when it sent none.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn facing_of(json: Option<&JsonValue>) -> CameraFacing {
     json.and_then(JsonValue::as_str)
         .and_then(CameraFacing::from_name)
@@ -158,7 +159,7 @@ pub(crate) fn zoom_json(zoom: f32) -> JsonValue {
 }
 
 /// The data of an `error` event: `{ code, message }`.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) fn error_json(code: &str, message: &str) -> JsonValue {
     json!({ "code": code, "message": message })
 }

@@ -187,7 +187,7 @@ impl Window {
 /// How an upright frame fills the view showing it, as a camera's preview
 /// does: scaled to cover the view, centered, its overflow cut off; and
 /// mirrored, left for right, as a front camera's preview shows it.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Fill {
     /// The frame's width and height, in pixels.
@@ -203,7 +203,7 @@ pub(crate) struct Fill {
     mirrored: bool,
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 impl Fill {
     /// A `frame` (upright pixels) covering a `view` (points); `None`
     /// while either is empty (a view not laid out yet).
@@ -279,7 +279,7 @@ impl Fill {
 /// `point` of an image stored `size` pixels large, standing upright once
 /// turned by `from`, as a point of the image standing upright once turned
 /// by `to`.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn turned(point: Point, size: (u32, u32), from: Rotation, to: Rotation) -> Point {
     let (width, height) = (size.0 as f32, size.1 as f32);
     // As stored.

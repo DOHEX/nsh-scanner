@@ -13,13 +13,10 @@ views, so the scanner fits your app's design instead of the other way round.
 
 <!-- TODO: add a screenshot or GIF of examples/scan-demo here. -->
 
-> [!NOTE]
-> 0.1 is not released yet: the crate is not on crates.io, so `nsh add nsh-scanner` and the docs.rs link do not work
-> until it is. See [Install](#install) for using it from a checkout today.
-
 ## Features
 
-- **Live camera preview** in your layout (Android Camera2), filling the view like a photo app's viewfinder.
+- **Live camera preview** in your layout (Camera2 on Android, AVFoundation on iOS), filling the view like a photo app's
+  viewfinder.
 - **13 formats**: QR, Aztec, Data Matrix, PDF417, Code 128/39/93, Codabar, EAN-13/8, ITF, UPC-A/E. Only QR is built
   in by default; the others are [Cargo features](#formats), so an app carries only the decoders it reads.
 - **Codes in view coordinates**: each code's bounding box and corner points are in the `ScannerView`'s points, ready
@@ -36,8 +33,8 @@ views, so the scanner fits your app's design instead of the other way round.
 
 | Platform | What `ScannerView` does | `Scanner.available()` |
 |---|---|---|
-| Android (API 26+) | Back camera (Camera2) | `true` on devices with a camera |
-| iOS | Planned | `false` |
+| Android (API 26+) | Back or front camera (Camera2) | `true` on devices with a camera |
+| iOS (15+) | Back or front wide-angle camera (AVFoundation) | `true` on iPhones and iPads; `false` in the simulator and on Mac Catalyst |
 | Desktop, web | Shows only its children; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
 | `nsh test` (headless) | A fake camera that tests control ([Testing](#testing)) | `true` |
 
@@ -45,19 +42,16 @@ views, so the scanner fits your app's design instead of the other way round.
 
 ### Install
 
-Once 0.1 is on crates.io:
-
 ```sh
 nsh add nsh-scanner
 ```
 
-Until then, clone this repository next to your app and depend on it by path in your app's `nsh.json`, the way
-[`examples/scan-demo`](examples/scan-demo/nsh.json) does:
+which adds it to your app's `nsh.json`:
 
 ```json
 {
   "dependencies": {
-    "nsh-scanner": { "path": "../nsh-scanner" }
+    "nsh-scanner": "^0.1.0"
   }
 }
 ```
@@ -70,7 +64,7 @@ Only QR codes are built in by default. Turn on the other formats with the crate'
 ```json
 {
   "dependencies": {
-    "nsh-scanner": { "path": "../nsh-scanner", "features": ["linear"] }
+    "nsh-scanner": { "version": "^0.1.0", "features": ["linear"] }
   }
 }
 ```
@@ -85,7 +79,9 @@ The sizes are what each adds to a stripped, LTO-built library on x86_64; arm64's
 off is still a valid name in `formats`, but reads nothing, and the decoder logs a warning naming the feature.
 `BarcodeFormat::is_enabled()` tells a Rust caller whether this build reads a format.
 
-The crate declares Android's `CAMERA` permission and ships its Java classes, so your app adds nothing for them. Your
+The crate declares Android's `CAMERA` permission and ships its Java classes, and adds iOS's `NSCameraUsageDescription`
+to the app's `Info.plist`, so your app adds nothing for them. To word the prompt iOS shows yourself, set
+`NSCameraUsageDescription` in your `nsh.json`'s `ios.infoPlist`; it wins over the crate's. Your
 development machine and CI need a Rust toolchain, since the app's hosts are built with Cargo
 ([Building with Rust](https://nsh.dev/docs/rust.md)).
 
@@ -252,6 +248,8 @@ These are the current limits, not promises; later releases may read more.
   Data Matrix, PDF417).
 - A code with the same format and text in view twice is reported once.
 - A code counts as new again after one second out of view.
+- A linear code is reported once two frames in a row read it, a 2D code at once: stripes that are no code (wood
+  grain, fabric) now and then read as a short linear one for a frame.
 - Frames are analyzed at up to 1280 pixels on their longer side.
 
 ## Recipes
@@ -343,8 +341,7 @@ and reads the next image with new readers. `try_decode` does the same without lo
 
 `ScannerViewEvent`, its variants and the error codes may grow in later releases: match with a default arm and `..`.
 
-The API documentation will be on [docs.rs](https://docs.rs/nsh-scanner) once the crate is published. Until then,
-build it locally with `cargo doc --open`.
+The API documentation is on [docs.rs](https://docs.rs/nsh-scanner).
 
 ## Versions
 
@@ -364,9 +361,14 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo test --all-features
 android/build.sh --check     # the committed jar matches android/java
+cargo clippy --target aarch64-apple-ios -- -D warnings   # on a Mac with Xcode
 ```
 
 In `examples/scan-demo`: `nsh check`, `nsh build`, `nsh test`.
+
+To try the iOS camera on a device without a Mac, run the "iOS demo package" workflow from the Actions tab: its
+artifact is the demo as an unsigned `.ipa`, which a sideloading tool (Sideloadly, AltStore) signs with your Apple ID and
+installs.
 
 NSH packages Java as jars, never as sources, so `android/nsh-scanner.jar` is committed. After changing
 `android/java`, run `android/build.sh` and commit the jar together with the sources. It needs the JDK major version

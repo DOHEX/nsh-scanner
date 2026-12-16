@@ -345,16 +345,22 @@ fn the_cameras_controls_reach_it_and_ready_tells_what_it_can_do() {
     assert_eq!(prop(&set, camera, "torch"), Some(json!(false)));
 }
 
-/// On Android the view is the camera: its formats and the place of its
+/// On Android and iOS the view is the camera: its formats and the place of its
 /// scan area reach the camera, its preview's first frame comes back as
 /// `onReady`, a code the camera reads as `onScan`, placed in the view,
 /// and the app stopping at it stops the camera.
 #[test]
-fn on_android_the_view_is_the_camera_and_reports_the_codes_it_reads() {
-    let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
+fn on_mobile_the_view_is_the_camera_and_reports_the_codes_it_reads() {
+    for os in [Os::Android, Os::Ios] {
+        scans_on(os);
+    }
+}
+
+fn scans_on(os: Os) {
+    let (engine, rx) = start(Root::of::<ScanScreen>(), os);
     let mounted = until(&rx, |batch| shows(batch, "Waiting"));
     let ids = cameras(&mounted);
-    assert_eq!(ids.len(), 1);
+    assert_eq!(ids.len(), 1, "{os:?}");
     let camera = ids[0];
     assert_eq!(prop(&mounted, camera, "running"), Some(json!(true)));
     assert_eq!(
@@ -394,7 +400,7 @@ fn on_android_the_view_is_the_camera_and_reports_the_codes_it_reads() {
         heard
             .iter()
             .any(|batch| shows(batch, "qr_code https://nsh.dev at 40,220")),
-        "onScan heard the code"
+        "{os:?}: onScan heard the code"
     );
     assert_eq!(prop(&heard, camera, "running"), Some(json!(false)));
 }
@@ -448,7 +454,7 @@ fn the_area_read_follows_the_frame() {
 /// no camera too; without `maskClass` there is none.
 #[test]
 fn the_mask_covers_the_view_around_the_area() {
-    for os in [Os::Android, Os::Ios] {
+    for os in [Os::Android, Os::MacOs] {
         let (_engine, rx) = start(Root::of::<ScanScreen>(), os);
         let batches = until(&rx, |_| false);
         let laid = frames(&batches);
@@ -628,7 +634,7 @@ fn the_cameras_errors_reach_on_error() {
 /// reports it unavailable.
 #[test]
 fn without_a_camera_the_view_reports_it_unavailable() {
-    for os in [Os::Ios, Os::MacOs, Os::Windows, Os::Linux, Os::Web] {
+    for os in [Os::MacOs, Os::Windows, Os::Linux, Os::Web] {
         let (_engine, rx) = start(Root::of::<ScanScreen>(), os);
         let batches = until(&rx, |batch| {
             shows(batch, "Error ERR_FEATURE_UNAVAILABLE_ON_PLATFORM")

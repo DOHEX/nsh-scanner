@@ -1,0 +1,63 @@
+# Publishes the crate's first version, which Trusted Publishing cannot:
+# crates.io sets a trusted publisher only on a crate that exists. Run by
+# hand (Actions → First publish → Run workflow) with the repository secret
+# CARGO_REGISTRY_TOKEN, a crates.io token with the `publish-new` scope.
+# Later versions are released by release-plz (docs/releasing.md); this
+# workflow, the secret and the token are removed once 0.1.0 is out.
+name: First publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version in Cargo.toml, which is published and tagged
+        required: true
+        default: 0.1.0
+
+permissions:
+  # The tag and the GitHub release.
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  publish:
+    name: Publish
+    runs-on: ubuntu-latest
+    if: github.repository_owner == 'DOHEX' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: publish-first
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check the version, the tag and crates.io
+        run: |
+          actual=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          test "$actual" = "$VERSION" || { echo "::error::Cargo.toml has $actual, not $VERSION"; exit 1; }
+          grep -q "^## \[$VERSION\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no $VERSION section"; exit 1; }
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            echo "::error::The tag v$VERSION exists"; exit 1
+          fi
+          status=$(curl -s -o /dev/null -w '%{http_code}' -A 'nsh-scanner-release (github.com/DOHEX/nsh-scanner)' \
+            "https://crates.io/api/v1/crates/nsh-scanner/$VERSION")
+          test "$status" = 404 || { echo "::error::crates.io answers $status for nsh-scanner $VERSION"; exit 1; }
+      - name: Publish to crates.io
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      - name: Tag and create the GitHub release
+        run: |
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+          # The version's section of CHANGELOG.md, without its heading.
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          gh release create "v$VERSION" --title "v$VERSION" --notes-file notes.md --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

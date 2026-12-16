@@ -34,8 +34,9 @@ pub struct Scanner;
 #[module]
 impl Scanner {
     /// Resolves with whether there is a camera `ScannerView` scans with:
-    /// on Android devices with a camera; not on iOS (for now), the
-    /// desktops or the web, where `ScannerView` reports
+    /// on Android devices with a camera, and iPhones and iPads; not in
+    /// the iOS simulator, on Mac Catalyst, the desktops or the web, where
+    /// `ScannerView` reports
     /// `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`. Headless runs answer from
     /// the fake camera, as all three functions do.
     pub async fn available() -> bool {
@@ -67,9 +68,11 @@ impl Scanner {
 
 #[cfg(target_os = "android")]
 use crate::android as platform;
+#[cfg(target_os = "ios")]
+use crate::ios as platform;
 
 /// Where there is no camera to scan with.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod platform {
     use super::CameraAccess;
 

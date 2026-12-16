@@ -38,7 +38,7 @@ pub const UNAVAILABLE: &str = codes::UNAVAILABLE;
 pub const UNDECLARED: &str = "ERR_PERMISSION_UNDECLARED";
 
 /// The native component of [`ScannerView`], which this crate registers on
-/// Android.
+/// Android and iOS.
 pub(crate) const VIEW_COMPONENT: &str = "nsh-scanner/view";
 
 /// The props of [`ScannerView`].
@@ -259,7 +259,7 @@ pub enum ScannerViewEvent {
 
 /// Whether the platform has the scanner's native view.
 pub(crate) fn scans_here() -> bool {
-    os() == Os::Android
+    matches!(os(), Os::Android | Os::Ios)
 }
 
 /// The camera's live view, filling the element as a photo app's
@@ -279,11 +279,14 @@ pub(crate) fn scans_here() -> bool {
 ///   like) and four 2D codes (QR, Aztec, Data Matrix, PDF417).
 /// - A code of the same format and text in view twice is reported once.
 /// - A code is new again after a second out of view.
+/// - A linear code comes into view once two frames in a row read it, a
+///   2D code at once: stripes that are no code now and then read as a
+///   short linear one for a frame.
 /// - Frames are analyzed at up to 1280 pixels on their longer side.
 ///
 /// The camera runs while `active` and the app is in the foreground; the
 /// system asks the user for it the first time. Where there is no camera to
-/// scan with (iOS for now, the desktops, the web) the camera's place is
+/// scan with (the desktops, the web, the iOS simulator) the camera's place is
 /// empty and the view reports `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` when
 /// active; the children show all the same. Headless runs (`nsh test`)
 /// scan with a fake camera the test shows codes to

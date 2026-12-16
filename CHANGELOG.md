@@ -7,13 +7,25 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16
+
 ### Added
 
+- A linear code (EAN, UPC, Code 128 and the like) is reported once two
+  frames in a row read it, a 2D code at once as before: wood grain and other
+  stripes that read as a short code for a frame no longer show up as codes.
 - Cargo features for the formats: `qr` (on by default), `linear` and `2d`. An
   app that reads only QR codes no longer links the other decoders, about
   550 KB less. A format whose feature is off reads nothing, and the decoder
   logs a warning naming the feature; `BarcodeFormat::is_enabled()` and
   `BarcodeFormat::feature()` tell it in Rust.
+- `ScannerView` on iOS (15+): AVFoundation's back or front wide-angle camera,
+  with the same props, events and error codes as on Android, and
+  `Scanner.available()`, `access()` and `requestAccess()` answering from
+  `AVCaptureDevice`. The crate adds `NSCameraUsageDescription` to the app's
+  `Info.plist`; without it the view reports `ERR_PERMISSION_UNDECLARED`
+  rather than the system ending the app. Not in the simulator, which has no
+  camera, nor on Mac Catalyst.
 - `ScannerView`: the camera's live view on Android, reading QR codes and the
   other formats `formats` names, with `active`, `paused` and
   `accessibilityLabel`, and the `onReady`, `onScan`, `onPaused`,

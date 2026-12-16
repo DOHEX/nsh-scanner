@@ -50,20 +50,25 @@ mod format;
 mod geometry;
 mod image;
 mod module;
-#[cfg(any(target_os = "android", test))]
+// How iOS's frames stand: on iOS, and in the tests.
+#[cfg(any(target_os = "ios", test))]
+mod orientation;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 mod picture;
 // The camera's frames to codes: on the platforms whose ScannerView runs a
 // camera, and in the tests.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 mod pipeline;
 // Logs of what may fail on every frame.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 mod throttle;
 mod view;
 mod wire;
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "ios")]
+mod ios;
 
 use nsh_core::prelude::*;
 
@@ -97,4 +102,10 @@ fn native(registry: &mut Registry) {
 #[native_components(android)]
 fn components(components: &nsh::Components) {
     android::register(components);
+}
+
+/// The camera's view on iOS, for the hosts nsh builds for the app.
+#[native_components(ios)]
+fn ios_components(components: &nsh_platform_ios::Components) {
+    ios::register(components);
 }

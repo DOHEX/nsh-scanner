@@ -2,7 +2,7 @@
 
 `nsh-scanner` is an [nshm](https://nsh.dev/docs/nshm.md): a Rust crate that gives Native Shell (NSH) apps a live
 camera `ScannerView`, a `ScanArea` for the part read, and a `Scanner` module for camera access. Codes are decoded in
-Rust with rxing. The library draws nothing over the camera. Android (Camera2) is the only camera platform so far;
+Rust with rxing. The library draws nothing over the camera. The cameras are Android's Camera2 and iOS's AVFoundation (ADR 0011);
 headless `nsh test` uses a fake camera. The [README](README.md) documents the API.
 
 ## Before changing code
@@ -15,7 +15,8 @@ headless `nsh test` uses a fake camera. The [README](README.md) documents the AP
 ## Layout
 
 - `src/`: the crate. `view.rs` and `module.rs` are the TSX surface, `decode.rs` and `format.rs` the decoder,
-  `pipeline.rs` frames to codes, `android.rs` the camera, `fake.rs` the headless camera.
+  `pipeline.rs` frames to codes, `android.rs` and `ios.rs` the cameras (`orientation.rs` the iOS turns, tested on
+  every host), `fake.rs` the headless camera.
 - `android/java/`: the camera's Java classes; `android/nsh-scanner.jar` is their committed build (ADR 0007).
 - `tests/`, `tests/fixtures/`: integration tests and images. `examples/scan-demo/`: a complete TSX app.
 
@@ -32,6 +33,8 @@ cargo test --locked --all-features
   included: CI runs clippy with `--no-default-features --features "$f"` for each combination.
 - Android-only code: `cargo clippy --target aarch64-linux-android --locked [--all-features] -- -D warnings`
   (`rustup target add aarch64-linux-android`; no NDK needed for clippy).
+- iOS-only code: `cargo clippy --target aarch64-apple-ios --locked -- -D warnings` (and `aarch64-apple-ios-sim`), on
+  a Mac with Xcode; CI's iOS job runs both.
 - After changing `android/java`, run `android/build.sh` and commit the jar with the sources (`--check` verifies).
 - Demo: `nsh check`, `nsh build`, `nsh test` in `examples/scan-demo` (needs the `nsh` 0.9 CLI).
 

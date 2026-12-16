@@ -95,7 +95,7 @@ pub struct DetectedBarcode {
     pub points: Vec<Point>,
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 impl DetectedBarcode {
     /// The code with its points moved by `place` (from a frame's pixels to
     /// its view's points, turned perhaps), a 2D code's corners in their
@@ -217,7 +217,7 @@ impl Decoder {
     /// `pixels`. The decoder's own region is not read: the window was cut
     /// before. A panic of the reader finds none, and is logged, as
     /// [`Decoder::decode`] says.
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
     pub(crate) fn decode_window(
         &mut self,
         pixels: &mut [u8],
