@@ -1,0 +1,26 @@
+# release-plz (https://release-plz.dev): opens the release PR and, once it
+# is merged, publishes to crates.io and tags the release. How a release goes,
+# and what is done by hand: docs/releasing.md.
+
+[workspace]
+# Publish only when a release PR is merged, not on every push to main whose
+# version is not on crates.io yet.
+release_always = false
+# Open a release PR only for commits a user may notice: feat, fix, perf,
+# revert, and any breaking `type!:`. A docs or chore commit alone does not.
+release_commits = '^(feat|fix|perf|revert)[(!:]|^[a-z]+(\(.*\))?!:'
+# The tag `v0.2.0`, and the GitHub release named after it.
+git_tag_name = "v{{ version }}"
+git_release_name = "v{{ version }}"
+
+[changelog]
+# CHANGELOG.md is written by hand in each change, under `## [Unreleased]`
+# (the commits do not say what a user needs to know). A release only adds its
+# heading below `## [Unreleased]`, so what was written there becomes that
+# version's notes, and the GitHub release's text. The blank line before the
+# heading and the comment after it give the heading its blank lines.
+body = """
+
+## [{{ version }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{# The entries written under [Unreleased] follow. #}
+"""

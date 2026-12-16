@@ -40,6 +40,7 @@ cargo test --locked --all-features
 
 ## Conventions
 
-- Update the README, crate docs and `CHANGELOG.md` (`[Unreleased]`) with any user-visible change.
+- Update the README, crate docs and `CHANGELOG.md` (`[Unreleased]`) with any user-visible change. The version and
+  the release headings are set by release-plz (`docs/releasing.md`).
 - Public enums and events are `#[non_exhaustive]`; error codes are API and stay stable.
 - Commit messages use Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`).
