@@ -21,7 +21,74 @@
 //! and its mask, the frame's corners and the highlights of codes are the
 //! app's classes and views.
 //!
-//! Under them is the decoding core, the same on every platform: a
+//! # Install
+//!
+//! An NSH app adds the crate with `nsh add nsh-scanner`, which puts it in
+//! the app's `nsh.json`; a Rust app adds it to its `Cargo.toml`. Both
+//! choose its formats there:
+//!
+//! ```json
+//! {
+//!   "dependencies": {
+//!     "nsh-scanner": { "version": "^0.1.0", "features": ["linear"] }
+//!   }
+//! }
+//! ```
+//!
+//! # Formats
+//!
+//! Each group of formats is a Cargo feature, so an app carries only the
+//! readers it uses. Only `qr` is on by default.
+//!
+//! | Feature | Formats | Adds about |
+//! |---|---|---|
+//! | `qr` (default) | QR code | 440 KB |
+//! | `linear` | EAN-13, EAN-8, UPC-A, UPC-E, Code 128, Code 39, Code 93, Codabar, ITF | 140 KB |
+//! | `2d` | Aztec, Data Matrix, PDF417 | 410 KB |
+//!
+//! The sizes are what each adds to a stripped, LTO-built library. Every
+//! [`BarcodeFormat`] exists whatever the features: a format whose feature
+//! is off is still a valid name in `formats`, but reads nothing, and the
+//! decoder logs a warning naming the feature.
+//! [`BarcodeFormat::feature`] and [`BarcodeFormat::is_enabled`] tell it.
+//!
+//! # Platforms and permissions
+//!
+//! | Platform | [`ScannerView`] |
+//! |---|---|
+//! | Android (API 26+) | The back or front camera (Camera2) |
+//! | iOS (15+) | The back or front wide-angle camera (AVFoundation); not the simulator or Mac Catalyst |
+//! | Desktop, web | Its children only; [`UNAVAILABLE`] while active |
+//! | `nsh test` | A fake camera that tests control |
+//!
+//! The API is the same on every platform, so these docs, built for
+//! Linux, are those of Android and iOS too.
+//!
+//! The app declares nothing itself: `nsh` reads this crate's metadata,
+//! which declares Android's `CAMERA` permission and adds
+//! `NSCameraUsageDescription` to the iOS app's `Info.plist`. To word the
+//! prompt iOS shows, set the key in the app's `nsh.json`, where it wins
+//! over the crate's:
+//!
+//! ```json
+//! {
+//!   "ios": {
+//!     "infoPlist": {
+//!       "NSCameraUsageDescription": "Scan the QR code on your ticket."
+//!     }
+//!   }
+//! }
+//! ```
+//!
+//! [`ScannerView`] asks the user for the camera when it starts;
+//! [`Scanner`]'s `requestAccess()` asks earlier, so the app can first
+//! explain why it scans. An app whose build lacks the permission gets
+//! [`CameraAccess::Undeclared`] and the error [`UNDECLARED`], never the
+//! system ending it.
+//!
+//! # Decoding in Rust
+//!
+//! Under the views is the decoding core, the same on every platform: a
 //! [`Decoder`] reads the codes in a grayscale image ([`LumaImage`]), such
 //! as the luminance plane of a camera frame, turned upright by the image's
 //! [`Rotation`] and read only within a [`Region`]. What it finds

@@ -1,6 +1,9 @@
 # nsh-scanner
 
+[![crates.io](https://img.shields.io/crates/v/nsh-scanner.svg)](https://crates.io/crates/nsh-scanner)
+[![docs.rs](https://img.shields.io/docsrs/nsh-scanner)](https://docs.rs/nsh-scanner)
 [![CI](https://github.com/DOHEX/nsh-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/DOHEX/nsh-scanner/actions/workflows/ci.yml)
+[![License](https://img.shields.io/crates/l/nsh-scanner.svg)](LICENSE)
 
 Live QR code and barcode scanning for [Native Shell (NSH)](https://nsh.dev) apps.
 
@@ -79,11 +82,32 @@ The sizes are what each adds to a stripped, LTO-built library on x86_64; arm64's
 off is still a valid name in `formats`, but reads nothing, and the decoder logs a warning naming the feature.
 `BarcodeFormat::is_enabled()` tells a Rust caller whether this build reads a format.
 
-The crate declares Android's `CAMERA` permission and ships its Java classes, and adds iOS's `NSCameraUsageDescription`
-to the app's `Info.plist`, so your app adds nothing for them. To word the prompt iOS shows yourself, set
-`NSCameraUsageDescription` in your `nsh.json`'s `ios.infoPlist`; it wins over the crate's. Your
-development machine and CI need a Rust toolchain, since the app's hosts are built with Cargo
+Your development machine and CI need a Rust toolchain, since the app's hosts are built with Cargo
 ([Building with Rust](https://nsh.dev/docs/rust.md)).
+
+### Permissions
+
+Your app declares nothing for the camera: `nsh` reads the crate's metadata when it builds the app.
+
+| Platform | What the crate adds | What your app may do |
+|---|---|---|
+| Android | The `CAMERA` permission in the manifest, and the preview's Java classes | Nothing |
+| iOS | `NSCameraUsageDescription` in `Info.plist`, worded "The app scans codes with the camera." | Word it yourself in `nsh.json` (below); yours wins |
+
+```json
+{
+  "ios": {
+    "infoPlist": {
+      "NSCameraUsageDescription": "Scan the QR code on your ticket."
+    }
+  }
+}
+```
+
+`ScannerView` asks the user for the camera when it starts. To explain first why the app scans, show your own screen
+and call `Scanner.requestAccess()` from it. If the user refused, `onError` has `EACCES` and only the system settings
+can change that. An app built without the permission (not by `nsh`) gets `ERR_PERMISSION_UNDECLARED` and
+`access()` answers `"undeclared"`, instead of the system ending the app.
 
 ### Scan
 
@@ -341,7 +365,8 @@ and reads the next image with new readers. `try_decode` does the same without lo
 
 `ScannerViewEvent`, its variants and the error codes may grow in later releases: match with a default arm and `..`.
 
-The API documentation is on [docs.rs](https://docs.rs/nsh-scanner).
+The API documentation is on [docs.rs](https://docs.rs/nsh-scanner), built with every format feature on. The API is the
+same on every platform and with any features, so it covers Android and iOS too.
 
 ## Versions
 

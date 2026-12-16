@@ -4,6 +4,11 @@ use nsh_core::prelude::*;
 
 /// A barcode symbology, named as the web's `BarcodeDetector` names it
 /// (`"qr_code"`, `"ean_13"`).
+///
+/// Every format is here whatever the crate's features, but a build reads
+/// only those whose [feature](Self::feature) is on: `qr` (the default) for
+/// QR codes, `linear` for the linear codes, `2d` for Aztec, Data Matrix and
+/// PDF417.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PropEnum)]
 #[non_exhaustive]
 pub enum BarcodeFormat {
