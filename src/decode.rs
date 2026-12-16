@@ -138,6 +138,31 @@ const MOST_MATRIX_CODES: usize = 4;
 /// Reads the codes in image after image, with the same options: a camera's
 /// frames, keeping its buffers from one to the next. In each image it
 /// reads one linear code and up to four 2D codes, one after another.
+///
+/// # Reading a picture
+///
+/// A decoder reads any image you can turn gray, such as a photo the user
+/// picked. Here the [`image`](https://crates.io/crates/image) crate opens
+/// it; [`Effort::Thorough`] also reads codes on end and light codes on
+/// dark, which a single image is worth. The codes' points are in the
+/// picture's pixels. To read pictures from TSX, export a function like
+/// this one from your app's own nshm.
+///
+/// ```
+/// use nsh_scanner::{BarcodeFormat, Decoder, DecoderOptions, DetectedBarcode, Effort, LumaImage};
+///
+/// fn codes_in(path: &std::path::Path) -> image::ImageResult<Vec<DetectedBarcode>> {
+///     let gray = image::open(path)?.to_luma8();
+///     let image = LumaImage::new(gray.as_raw(), gray.width(), gray.height())
+///         .expect("a gray image has width × height bytes");
+///     let options = DecoderOptions::default()
+///         .with_formats([BarcodeFormat::QrCode])
+///         .with_effort(Effort::Thorough);
+///     Ok(Decoder::new(options).decode(&image))
+/// }
+/// # let photo = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/generated/qr_code.png");
+/// # assert_eq!(codes_in(photo.as_ref()).unwrap().len(), 1);
+/// ```
 pub struct Decoder {
     /// The linear formats asked for: read once, in the image as it is.
     linear: Option<MultiUseMultiFormatReader>,

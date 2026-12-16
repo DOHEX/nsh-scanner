@@ -290,43 +290,19 @@ These are the current limits, not promises; later releases may read more.
 
 ## Recipes
 
-### A scan frame with corner brackets
+The [recipes](https://github.com/DOHEX/nsh-scanner/blob/main/docs/recipes.md) show common
+screens in TSX, each in a few lines:
 
-```tsx
-<ScanArea class="pointer-events-none aspect-square w-[72%]" maskClass="bg-black/50">
-  <View class="absolute left-0 top-0 size-8 rounded-tl-lg border-l-4 border-t-4 border-white" />
-  <View class="absolute right-0 top-0 size-8 rounded-tr-lg border-r-4 border-t-4 border-white" />
-  <View class="absolute bottom-0 left-0 size-8 rounded-bl-lg border-b-4 border-l-4 border-white" />
-  <View class="absolute bottom-0 right-0 size-8 rounded-br-lg border-b-4 border-r-4 border-white" />
-  <View class="absolute inset-x-0 top-full items-center pt-4">
-    <Text class="text-white">Point at a QR code</Text>
-  </View>
-</ScanArea>
-```
+- [A scan frame with corner brackets](https://github.com/DOHEX/nsh-scanner/blob/main/docs/recipes.md#a-scan-frame-with-corner-brackets): a `ScanArea` with a mask and a hint.
+- [Show a result, then scan again](https://github.com/DOHEX/nsh-scanner/blob/main/docs/recipes.md#show-a-result-then-scan-again): pause while a result shows, so the same code reads again
+  afterwards.
+- [Accept only your own codes](https://github.com/DOHEX/nsh-scanner/blob/main/docs/recipes.md#accept-only-your-own-codes): act on codes with your prefix, let the others pass.
+- [Zoom stops the camera has](https://github.com/DOHEX/nsh-scanner/blob/main/docs/recipes.md#zoom-stops-the-camera-has): offer only the zooms `onReady`'s `maxZoom` allows.
+- [Tell the user what went wrong](https://github.com/DOHEX/nsh-scanner/blob/main/docs/recipes.md#tell-the-user-what-went-wrong): a message per error code, and the system settings only
+  for `EACCES`.
 
-In a real app, use your theme's tokens instead of `black` and `white`.
-
-### Show a result, then scan again
-
-A code that stays in view is not reported again, so a dialog that just closes would never see the same code twice.
-Pause instead: the frame holds while the dialog shows, and every code in view is new once you go on.
-
-```tsx
-const held = signal(false);
-
-<ScannerView
-  paused={held()}
-  onScan={() => held.set(true)}
-  onPaused={({ codes }) => showResults(codes, () => held.set(false))}
-/>;
-```
-
-- Draw over the held frame from `onPaused`'s codes: `onScan`'s may be a frame or two older and have moved.
-- If `onPaused` has no codes, there is nothing to draw over: show `onScan`'s codes without highlights.
-- If the user rotates the phone while paused, `onPausedLayout` gives the same codes at their new places. Move your
-  highlights there; don't open anything again.
-- Pausing on the first `onScan` holds the moment the first code appeared. If the user may be framing several codes,
-  pause a moment later (the demo waits 300 ms), and `onPaused` will report all of them.
+To read a code in a picture, such as a photo the user picked, see
+[`Decoder`](https://docs.rs/nsh-scanner/latest/nsh_scanner/struct.Decoder.html)'s documentation.
 
 ## Testing
 
