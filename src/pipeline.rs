@@ -20,7 +20,7 @@
 //! placed anew ([`Report::HeldLayout`]).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
     thread,
     time::{Duration, Instant},
@@ -662,16 +662,27 @@ impl Reader {
     }
 }
 
-/// The codes in view, by when each was last read.
+/// The codes in view, by when each was last read, and the linear codes
+/// read in the frame before that are not in view yet.
+///
+/// A linear code (EAN, UPC, Code 128 and the like) carries one check
+/// digit at most: stripes that are no code (wood grain, a fabric, a
+/// grille) read as a short one now and then, a frame here and there. So
+/// one comes into view only once two frames in a row read it; a 2D code,
+/// whose error correction such stripes do not pass, at once.
 #[derive(Default)]
 struct Seen {
     session: u64,
     last: HashMap<(BarcodeFormat, String), Instant>,
+    /// The linear codes of the frame read before, not in view yet.
+    candidates: HashSet<(BarcodeFormat, String)>,
 }
 
 impl Seen {
-    /// Of `codes`, read at `now`, those not in view the moment before:
-    /// unread for [`GONE`] or more, or not read since the camera started.
+    /// Of `codes`, read at `now`, those that came into view: not in view
+    /// the moment before (unread for [`GONE`] or more, or not read since
+    /// the camera started), and for a linear code, read in the frame
+    /// before too.
     fn fresh(
         &mut self,
         session: u64,
@@ -681,14 +692,24 @@ impl Seen {
         if session != self.session {
             self.session = session;
             self.last.clear();
+            self.candidates.clear();
         }
         self.last.retain(|_, at| now.duration_since(*at) < GONE);
+        let before = std::mem::take(&mut self.candidates);
         codes
             .into_iter()
             .filter(|code| {
-                self.last
-                    .insert((code.format, code.raw_value.clone()), now)
-                    .is_none()
+                let key = (code.format, code.raw_value.clone());
+                if let Some(at) = self.last.get_mut(&key) {
+                    *at = now;
+                    return false;
+                }
+                if code.format.is_linear() && !before.contains(&key) {
+                    self.candidates.insert(key);
+                    return false;
+                }
+                self.last.insert(key, now);
+                true
             })
             .collect()
     }
@@ -730,9 +751,44 @@ mod tests {
         // Unread for a second since 1500: gone, and new when it comes back.
         assert_eq!(values(&seen.fresh(0, vec![code("a")], at(2600))), ["a"]);
         // The same text in another format is another code.
-        let mut ean = code("a");
-        ean.format = BarcodeFormat::Ean13;
-        assert_eq!(values(&seen.fresh(0, vec![ean], at(2700))), ["a"]);
+        let ean = linear("a");
+        assert!(seen.fresh(0, vec![ean.clone()], at(2700)).is_empty());
+        assert_eq!(values(&seen.fresh(0, vec![ean], at(2733))), ["a"]);
+    }
+
+    fn linear(value: &str) -> DetectedBarcode {
+        DetectedBarcode {
+            format: BarcodeFormat::Ean8,
+            ..code(value)
+        }
+    }
+
+    #[test]
+    fn a_linear_code_comes_into_view_once_two_frames_in_a_row_read_it() {
+        let mut seen = Seen::default();
+        let start = Instant::now();
+        let at = |frame: u64| start + Duration::from_millis(frame * 33);
+        // Stripes read as a code in a frame here and there: never told.
+        assert!(seen.fresh(0, vec![linear("1234")], at(0)).is_empty());
+        assert!(seen.fresh(0, vec![], at(1)).is_empty());
+        assert!(seen.fresh(0, vec![linear("1234")], at(2)).is_empty());
+        assert!(seen.fresh(0, vec![linear("9876")], at(3)).is_empty());
+        // A code read in two frames in a row is told, once; a 2D code beside
+        // it at once.
+        assert_eq!(
+            values(&seen.fresh(0, vec![linear("9876"), code("q")], at(4))),
+            ["9876", "q"]
+        );
+        assert!(seen.fresh(0, vec![linear("9876")], at(5)).is_empty());
+        // Missed in a frame while in view, it stays in view.
+        assert!(seen.fresh(0, vec![], at(6)).is_empty());
+        assert!(seen.fresh(0, vec![linear("9876")], at(7)).is_empty());
+        // After a start, two frames again.
+        assert!(seen.fresh(1, vec![linear("9876")], at(8)).is_empty());
+        assert_eq!(
+            values(&seen.fresh(1, vec![linear("9876")], at(9))),
+            ["9876"]
+        );
     }
 
     #[test]
