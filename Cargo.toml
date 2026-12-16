@@ -56,6 +56,89 @@ nsh-platform-android = { version = "0.9", default-features = false }
 # The app's Context, which NSH sets for crates (`Scanner.available`).
 ndk-context = "0.1.1"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+# The host nsh builds for the app turns on the features it needs.
+nsh-platform-ios = { version = "0.9", default-features = false }
+# The camera: AVFoundation's session, its frames (CoreMedia, CoreVideo),
+# its preview layer, and the picture of a frame a pause holds.
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.5"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "dispatch2",
+    "objc2-core-foundation",
+    "objc2-core-media",
+    "objc2-quartz-core",
+    "AVAnimation",
+    "AVCaptureDevice",
+    "AVCaptureInput",
+    "AVCaptureOutputBase",
+    "AVCaptureSession",
+    "AVCaptureSessionPreset",
+    "AVCaptureVideoDataOutput",
+    "AVCaptureVideoPreviewLayer",
+    "AVMediaFormat",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+    "CFData",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGColorSpace",
+    "CGDataProvider",
+    "CGImage",
+] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-video",
+    "CMSampleBuffer",
+] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVReturn",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "NSBundle",
+    "NSDictionary",
+    "NSError",
+    "NSNotification",
+    "NSOperation",
+    "NSString",
+    "NSValue",
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "CALayer",
+    "CATransaction",
+] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-quartz-core",
+    "UIApplication",
+    "UIDevice",
+    "UIGestureRecognizer",
+    "UIImage",
+    "UIImageView",
+    "UIResponder",
+    "UIScene",
+    "UITapGestureRecognizer",
+    "UIView",
+    "UIWindow",
+    "UIWindowScene",
+] }
+
 [dev-dependencies]
 # Reads the PNG fixtures in tests and the benchmark.
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -79,3 +162,8 @@ required-features = ["linear"]
 [package.metadata.nsh.android]
 permissions = ["CAMERA"]
 libraries = ["android/nsh-scanner.jar"]
+
+# The camera on iOS: without a usage description the system ends an app
+# that asks for it. An app words its own in `nsh.json`'s `ios.infoPlist`.
+[package.metadata.nsh.ios.infoPlist]
+NSCameraUsageDescription = "The app scans codes with the camera."

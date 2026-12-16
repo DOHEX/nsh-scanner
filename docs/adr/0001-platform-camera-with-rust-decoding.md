@@ -1,6 +1,6 @@
 # Platform camera APIs with decoding in Rust
 
-On Android the camera is Camera2 and every frame is decoded in Rust with rxing; on iOS it will be AVFoundation's
+On Android the camera is Camera2 and every frame is decoded in Rust with rxing; on iOS it is AVFoundation's
 frames, decoded by the same Rust code. We do not use CameraX or ML Kit on Android: NSH packages Java without Gradle or
 Maven, and ML Kit's scanner needs Google Play services, which many phones sold in China lack. We do not use
 `AVCaptureMetadataOutput` on iOS either: one decoder gives both platforms the same formats, the same points and the
