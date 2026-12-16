@@ -374,6 +374,10 @@ cargo clippy --target aarch64-apple-ios -- -D warnings   # on a Mac with Xcode
 
 In `examples/scan-demo`: `nsh check`, `nsh build`, `nsh test`.
 
+To try the iOS camera on a device without a Mac, run the "iOS demo package" workflow from the Actions tab: its
+artifact is the demo as an unsigned `.ipa`, which a sideloading tool (Sideloadly, AltStore) signs with your Apple ID and
+installs.
+
 NSH packages Java as jars, never as sources, so `android/nsh-scanner.jar` is committed. After changing
 `android/java`, run `android/build.sh` and commit the jar together with the sources. It needs the JDK major version
 in `android/.java-version` and the Android SDK's API 35 platform and build tools. It also checks that the Java
