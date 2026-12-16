@@ -1,7 +1,7 @@
 //! The scanner on Android.
 //!
 //! The camera is the crate's Java library (`android/java`, packaged as
-//! `android/nsh-scanner.jar` through `[package.metadata.nsh.android]`):
+//! `android/nsh-scanner.aar` through `[package.metadata.nsh.android]`):
 //! `nsh.scanner.ScannerCamera`, one per element, shows the back or front
 //! camera's preview in a `TextureView` and hands each frame's planes to [`frame`],
 //! a native method this module registers on the class, which offers them

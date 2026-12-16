@@ -39,7 +39,7 @@ look at before merging.
 ## What the crate contains
 
 `include` in `Cargo.toml` names the files: the Rust sources, the Java sources
-and `android/nsh-scanner.jar` (the classes NSH puts in an app, ADR 0007), the
+and `android/nsh-scanner.aar` (the classes and manifest NSH puts in an app, ADR 0007 and 0013), the
 README, CHANGELOG and LICENSE. CI's `cargo package --locked` builds the crate
 from them; `cargo package --list` shows them.
 
