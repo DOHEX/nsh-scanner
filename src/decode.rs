@@ -1,6 +1,9 @@
 //! [`Decoder`]: reads the codes in an image, with rxing.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    panic::{self, AssertUnwindSafe},
+};
 
 use nsh_core::prelude::*;
 use rxing::{
@@ -52,6 +55,26 @@ impl Default for DecoderOptions {
     }
 }
 
+impl DecoderOptions {
+    /// These options, looking for `formats` instead.
+    pub fn with_formats(mut self, formats: impl IntoIterator<Item = BarcodeFormat>) -> Self {
+        self.formats = formats.into_iter().collect();
+        self
+    }
+
+    /// These options, looking as hard as `effort` says.
+    pub fn with_effort(mut self, effort: Effort) -> Self {
+        self.effort = effort;
+        self
+    }
+
+    /// These options, reading `region` of the upright image only.
+    pub fn with_region(mut self, region: Region) -> Self {
+        self.region = region;
+        self
+    }
+}
+
 /// A code found: in an image, placed in the pixels of the upright image;
 /// in a camera's view, placed in the view's points.
 #[derive(Debug, Clone, PartialEq, Default, JsObject)]
@@ -100,7 +123,8 @@ pub struct Decoder {
     /// The 2D formats asked for: each code blanked out once read, so the
     /// next read finds another.
     matrix: Option<MultiUseMultiFormatReader>,
-    region: Region,
+    /// What the readers were made for, to make them anew after a panic.
+    options: DecoderOptions,
     /// The upright pixels of the region of the image being read.
     pixels: Vec<u8>,
 }
@@ -108,26 +132,25 @@ pub struct Decoder {
 impl Decoder {
     /// A decoder looking for `options`' formats in their region.
     pub fn new(options: DecoderOptions) -> Self {
-        let thorough = options.effort == Effort::Thorough;
-        let (linear, matrix): (Vec<_>, Vec<_>) = options
-            .formats
-            .iter()
-            .partition(|format| format.is_linear());
+        let (linear, matrix) = readers(&options);
         Self {
-            linear: reader(&linear, thorough),
-            matrix: reader(&matrix, thorough),
-            region: options.region,
+            linear,
+            matrix,
+            options,
             pixels: Vec::new(),
         }
     }
 
     /// The codes in `image`'s region once upright; none when it holds no
-    /// code it can read.
+    /// code it can read. The reader, a port of Java's ZXing, may panic on
+    /// an image it did not expect: that image finds none (the panic is
+    /// logged), and the decoder reads the next with new readers. A build
+    /// with `panic = "abort"` cannot do that: it aborts.
     pub fn decode(&mut self, image: &LumaImage<'_>) -> Vec<DetectedBarcode> {
         if self.matrix.is_none() && self.linear.is_none() {
             return Vec::new();
         }
-        let Some(window) = Window::of(image, self.region) else {
+        let Some(window) = Window::of(image, self.options.region) else {
             return Vec::new();
         };
         let mut pixels = std::mem::take(&mut self.pixels);
@@ -140,12 +163,25 @@ impl Decoder {
     /// The codes in `pixels`, a window's copy ([`Window::copy`]), placed in
     /// the whole upright image; the codes read are blanked out in
     /// `pixels`. The decoder's own region is not read: the window was cut
-    /// before.
+    /// before. A panic of the reader finds none, as [`Decoder::decode`]
+    /// says.
     pub(crate) fn decode_window(
         &mut self,
         pixels: &mut [u8],
         window: Window,
     ) -> Vec<DetectedBarcode> {
+        match panic::catch_unwind(AssertUnwindSafe(|| self.read_window(pixels, window))) {
+            Ok(codes) => codes,
+            Err(_) => {
+                log::error!("nsh-scanner: the decoder panicked on an image; it starts over");
+                (self.linear, self.matrix) = readers(&self.options);
+                Vec::new()
+            }
+        }
+    }
+
+    /// [`Decoder::decode_window`], letting the reader's panics through.
+    fn read_window(&mut self, pixels: &mut [u8], window: Window) -> Vec<DetectedBarcode> {
         let mut codes = Vec::new();
         // First, in the pixels as they are: a linear code is read along
         // rows, each with its own threshold, which a blanked patch would
@@ -169,6 +205,22 @@ impl Decoder {
         }
         codes
     }
+}
+
+/// The readers of `options`' linear formats and of its 2D formats; `None`
+/// for a kind it has none of.
+fn readers(
+    options: &DecoderOptions,
+) -> (
+    Option<MultiUseMultiFormatReader>,
+    Option<MultiUseMultiFormatReader>,
+) {
+    let thorough = options.effort == Effort::Thorough;
+    let (linear, matrix): (Vec<_>, Vec<_>) = options
+        .formats
+        .iter()
+        .partition(|format| format.is_linear());
+    (reader(&linear, thorough), reader(&matrix, thorough))
 }
 
 /// A reader of `formats`; `None` for none.

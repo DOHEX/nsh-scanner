@@ -28,7 +28,7 @@ use std::{
     task::{Poll, Waker},
 };
 
-use nsh_core::{JsonValue, element::codes, fake::Fake, platform::Lifecycle, prelude::*};
+use nsh_core::{JsonValue, fake::Fake, platform::Lifecycle, prelude::*};
 
 use crate::{
     decode::DetectedBarcode,
@@ -36,7 +36,7 @@ use crate::{
     format::BarcodeFormat,
     geometry::{Rect, Region},
     module::CameraAccess,
-    view::{ScannerViewEvent, ScannerViewProps},
+    view::{DENIED, ScannerViewEvent, ScannerViewProps, UNAVAILABLE},
     wire,
 };
 
@@ -572,7 +572,7 @@ impl ViewCamera {
         if self.state.with(|state| state.facing) == CameraFacing::Front && !device.front {
             self.report();
             self.emit(ScannerViewEvent::Error {
-                code: codes::UNAVAILABLE.into(),
+                code: UNAVAILABLE.into(),
                 message: "this device has no front camera".into(),
             });
             return;
@@ -580,9 +580,9 @@ impl ViewCamera {
         let refused = match self.fake.ask() {
             CameraAccess::Granted => None,
             CameraAccess::Unavailable => {
-                Some((codes::UNAVAILABLE, "there is no camera to scan with here"))
+                Some((UNAVAILABLE, "there is no camera to scan with here"))
             }
-            _ => Some(("EACCES", "the user does not let the app use the camera")),
+            _ => Some((DENIED, "the user does not let the app use the camera")),
         };
         if let Some((code, message)) = refused {
             self.emit(ScannerViewEvent::Error {

@@ -43,7 +43,7 @@ use crate::{
     module::CameraAccess,
     picture::Chroma,
     pipeline::{Config, Feeder, Pipeline, Report},
-    view::VIEW_COMPONENT,
+    view::{DENIED, FAILED, VIEW_COMPONENT},
     wire,
 };
 
@@ -74,7 +74,7 @@ pub(crate) fn register(components: &Components) {
                     );
                     context.emit(
                         "error",
-                        wire::error_json("EIO", "the camera's view could not be made"),
+                        wire::error_json(FAILED, "the camera's view could not be made"),
                     );
                     Box::new(Empty::new(&context))
                 }
@@ -234,7 +234,7 @@ impl Scanner {
                 );
                 self.context.emit(
                     "error",
-                    wire::error_json("EACCES", "the app does not declare the camera's permission"),
+                    wire::error_json(DENIED, "the app does not declare the camera's permission"),
                 );
             }
             Ok(_) => refused(&self.context),
@@ -538,7 +538,7 @@ fn refused(context: &ComponentContext) {
     log::info!("nsh-scanner: the user does not let the app use the camera");
     context.emit(
         "error",
-        wire::error_json("EACCES", "the user does not let the app use the camera"),
+        wire::error_json(DENIED, "the user does not let the app use the camera"),
     );
 }
 
@@ -547,7 +547,7 @@ fn permission_failed(context: &ComponentContext, error: &PermissionError) {
     context.emit(
         "error",
         wire::error_json(
-            "EIO",
+            FAILED,
             &format!("the camera's permission was not asked: {error}"),
         ),
     );

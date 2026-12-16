@@ -13,6 +13,24 @@ use crate::{
     wire,
 };
 
+/// The code of [`ScannerViewEvent::Error`] when the user does not let the
+/// app use the camera (Node's `EACCES`: the OS refused). Only the system's
+/// settings change that:
+/// [`open_app_settings`](nsh_core::mobile::open_app_settings) takes the
+/// user to the app's page there.
+pub const DENIED: &str = "EACCES";
+
+/// The code of [`ScannerViewEvent::Error`] when another app has the
+/// camera.
+pub const BUSY: &str = "EBUSY";
+
+/// The code of [`ScannerViewEvent::Error`] when the camera failed.
+pub const FAILED: &str = "EIO";
+
+/// The code of [`ScannerViewEvent::Error`] when there is no camera to scan
+/// with here, or none facing the way `facing` asks.
+pub const UNAVAILABLE: &str = codes::UNAVAILABLE;
+
 /// The native component of [`ScannerView`], which this crate registers on
 /// Android: for tests of the crate's own, not a part of its API.
 #[doc(hidden)]
@@ -209,11 +227,12 @@ pub enum ScannerViewEvent {
     /// The camera did not start, or stopped. It tries again when `active`
     /// turns true again, or the app comes back from the background.
     Error {
-        /// `"EACCES"` (the user does not let the app use the camera: only
-        /// the system's settings change that), `"EBUSY"` (another app has
-        /// the camera), `"EIO"` (the camera failed) or
-        /// `"ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"` (no camera to scan with
-        /// here).
+        /// [`DENIED`] (`"EACCES"`: the user does not let the app use the
+        /// camera; only the system's settings change that), [`BUSY`]
+        /// (`"EBUSY"`: another app has the camera), [`FAILED`] (`"EIO"`:
+        /// the camera failed) or [`UNAVAILABLE`]
+        /// (`"ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"`: no camera to scan with
+        /// here, or none facing the way `facing` asks).
         code: String,
         /// What went wrong, in words.
         message: String,
@@ -290,7 +309,7 @@ fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surfac
                 // After the element is in place, where its handler hears it.
                 spawn(async move {
                     cx.emit(ScannerViewEvent::Error {
-                        code: codes::UNAVAILABLE.into(),
+                        code: UNAVAILABLE.into(),
                         message: "there is no camera to scan with here".into(),
                     });
                 });

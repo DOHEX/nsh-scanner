@@ -128,7 +128,8 @@ impl Window {
         let (width, height) = image.upright_size();
         let (left, right) = span(region.x, region.width, width);
         let (top, bottom) = span(region.y, region.height, height);
-        (right > left && bottom > top).then_some(Self {
+        // Lazily: an empty span may end before it starts (a negative size).
+        (right > left && bottom > top).then(|| Self {
             left,
             top,
             width: right - left,
@@ -402,6 +403,8 @@ mod tests {
             Region::new(0.0, 0.0, 0.0, 1.0),
             Region::new(1.0, 0.0, 0.5, 1.0),
             Region::new(f32::NAN, 0.0, 1.0, 1.0),
+            // Ending before it starts.
+            Region::new(0.5, 0.5, -0.4, -0.4),
         ] {
             assert_eq!(upright(Rotation::Upright, region).0, None, "{region:?}");
         }

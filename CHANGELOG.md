@@ -20,8 +20,12 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 - A fake camera for headless runs (`nsh test`), `"nsh-scanner/camera"`: the
   test shows it codes with `app.fake`, and the view reports them as on a
   device.
-- The decoding core for Rust: `Decoder`, `DecoderOptions`, `LumaImage`,
-  `Rotation`, `Region`, `DetectedBarcode` and `BarcodeFormat`.
+- The decoding core for Rust: `Decoder`, `DecoderOptions` (built with
+  `with_formats`, `with_effort` and `with_region`), `LumaImage`, `Rotation`,
+  `Region`, `DetectedBarcode` and `BarcodeFormat`. A panic of the reader on an
+  image finds no codes in it; the decoder reads the next with new readers.
+- The error codes of `onError` as Rust constants: `DENIED`, `BUSY`, `FAILED`
+  and `UNAVAILABLE`.
 - `ScannerView` camera controls: `torch`, `zoom`, `facing` (`"back"` or
   `"front"`, the `CameraFacing` type) and `tapToFocus` (on by default).
   `onReady` now tells what the camera can do: `{ torch, maxZoom }`. The front

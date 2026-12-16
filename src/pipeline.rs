@@ -21,7 +21,6 @@
 
 use std::{
     collections::HashMap,
-    panic::{self, AssertUnwindSafe},
     sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
     thread,
     time::{Duration, Instant},
@@ -658,16 +657,8 @@ impl Reader {
                 &mut self.0.insert((made, Decoder::new(options))).1
             }
         };
-        // The reader is a port of Java's and may panic on a frame it did
-        // not expect: that frame is lost, and a new reader reads the next.
-        match panic::catch_unwind(AssertUnwindSafe(|| decoder.decode_window(pixels, window))) {
-            Ok(codes) => codes,
-            Err(_) => {
-                log::error!("nsh-scanner: the decoder panicked on a frame; it starts over");
-                self.0 = None;
-                Vec::new()
-            }
-        }
+        // A frame the reader panics on finds none: the decoder starts over.
+        decoder.decode_window(pixels, window)
     }
 }
 

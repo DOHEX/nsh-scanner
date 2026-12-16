@@ -35,10 +35,11 @@
 //! let image = LumaImage::new(&frame, 1280, 720)
 //!     .unwrap()
 //!     .rotated(Rotation::Clockwise90);
-//! let mut options = DecoderOptions::default();
-//! options.formats = vec![BarcodeFormat::QrCode, BarcodeFormat::Ean13];
-//! options.region = Region::new(0.1, 0.3, 0.8, 0.4);
-//! let mut decoder = Decoder::new(options);
+//! let mut decoder = Decoder::new(
+//!     DecoderOptions::default()
+//!         .with_formats([BarcodeFormat::QrCode, BarcodeFormat::Ean13])
+//!         .with_region(Region::new(0.1, 0.3, 0.8, 0.4)),
+//! );
 //! assert!(decoder.decode(&image).is_empty());
 //! ```
 
@@ -71,8 +72,9 @@ pub use crate::{
     image::{ImageError, LumaImage, Rotation},
     module::{CameraAccess, Scanner},
     view::{
-        ScanArea, ScanAreaElement, ScanAreaProps, ScannerView, ScannerViewElement,
-        ScannerViewEvent, ScannerViewProps, VIEW_COMPONENT, scan_area, scanner_view,
+        BUSY, DENIED, FAILED, ScanArea, ScanAreaElement, ScanAreaProps, ScannerView,
+        ScannerViewElement, ScannerViewEvent, ScannerViewProps, UNAVAILABLE, VIEW_COMPONENT,
+        scan_area, scanner_view,
     },
 };
 

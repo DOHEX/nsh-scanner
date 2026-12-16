@@ -122,7 +122,8 @@ camera that starts while paused sends `onReady` when the pause ends.
 | `EIO` | The camera failed. |
 | `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` | There is no camera to scan with on this platform, or none facing the way `facing` asks. |
 
-Later releases may add codes, so give your branch a default. After an error the camera tries again when `active`
+Rust has them as constants: `nsh_scanner::DENIED`, `BUSY`, `FAILED` and `UNAVAILABLE`. Later releases may add codes,
+so give your branch a default. After an error the camera tries again when `active`
 turns true again, `facing` changes, or the app comes back from the background.
 
 **Formats** use the names of the web's `BarcodeDetector`: `qr_code`, `aztec`, `data_matrix`, `pdf417`, `code_128`,
@@ -304,11 +305,14 @@ use nsh_scanner::{BarcodeFormat, Decoder, DecoderOptions, LumaImage, Region, Rot
 
 let frame = vec![128u8; 1280 * 720];
 let image = LumaImage::new(&frame, 1280, 720)?.rotated(Rotation::Clockwise90);
-let mut options = DecoderOptions::default();
-options.formats = vec![BarcodeFormat::QrCode, BarcodeFormat::Ean13];
-options.region = Region::new(0.1, 0.3, 0.8, 0.4);
+let options = DecoderOptions::default()
+    .with_formats([BarcodeFormat::QrCode, BarcodeFormat::Ean13])
+    .with_region(Region::new(0.1, 0.3, 0.8, 0.4));
 let codes = Decoder::new(options).decode(&image);
 ```
+
+The reader is a port of Java's ZXing. If it panics on an image, `decode` finds no codes in that image, logs the panic
+and reads the next image with new readers. A build with `panic = "abort"` aborts instead.
 
 The API documentation will be on [docs.rs](https://docs.rs/nsh-scanner) once the crate is published. Until then,
 build it locally with `cargo doc --open`.

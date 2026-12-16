@@ -55,6 +55,8 @@ nsh-core = { version = "0.9", features = ["declarations"] }
 nsh-engine = { version = "0.9", default-features = false }
 # The driver of `nsh test`, which installs the fake camera: tests/fake.rs.
 nsh-testing = { version = "0.9", default-features = false }
+# Any image, turn and region the decoder may be given: tests/inputs.rs.
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 # The camera on Android: its permission, and the Java classes of the
 # preview (android/java, built by android/build.sh) that the packages nsh
