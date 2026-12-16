@@ -1,0 +1,59 @@
+name: iOS demo package
+
+# The demo app as an unsigned .ipa, for trying the iOS camera on a device
+# without a Mac: a sideloading tool (Sideloadly, AltStore) signs it with
+# the tester's Apple ID and installs it. Run by hand from the Actions tab;
+# also on pull requests that change the iOS camera.
+on:
+  workflow_dispatch:
+    inputs:
+      bundle-id:
+        description: The app's bundle identifier (one a free Apple ID can sign; not com.example.*)
+        default: io.github.dohex.nshscanner.demo
+        required: true
+  pull_request:
+    paths:
+      - src/ios.rs
+      - src/orientation.rs
+      - .github/workflows/ios-ipa.yml
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  BUNDLE_ID: ${{ inputs.bundle-id || 'io.github.dohex.nshscanner.demo' }}
+
+jobs:
+  ipa:
+    name: Unsigned .ipa
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: examples/scan-demo
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: "0.9"
+      - run: nsh component add ios
+      # Without --sign and --profile nsh writes an unsigned .app.
+      - run: nsh package --target ios --id "$BUNDLE_ID" -o out
+      - name: Zip the app as an .ipa
+        run: |
+          app="$(find out -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$app" || { echo "no .app in out/"; ls -la out; exit 1; }
+          mkdir -p ipa/Payload
+          cp -R "$app" ipa/Payload/
+          (cd ipa && zip -qry ../scan-demo-unsigned.ipa Payload)
+          ls -la scan-demo-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scan-demo-unsigned-ipa
+          path: examples/scan-demo/scan-demo-unsigned.ipa
+          retention-days: 14

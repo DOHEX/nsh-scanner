@@ -19,7 +19,8 @@ views, so the scanner fits your app's design instead of the other way round.
 
 ## Features
 
-- **Live camera preview** in your layout (Android Camera2), filling the view like a photo app's viewfinder.
+- **Live camera preview** in your layout (Camera2 on Android, AVFoundation on iOS), filling the view like a photo app's
+  viewfinder.
 - **13 formats**: QR, Aztec, Data Matrix, PDF417, Code 128/39/93, Codabar, EAN-13/8, ITF, UPC-A/E. Only QR is built
   in by default; the others are [Cargo features](#formats), so an app carries only the decoders it reads.
 - **Codes in view coordinates**: each code's bounding box and corner points are in the `ScannerView`'s points, ready
@@ -36,8 +37,8 @@ views, so the scanner fits your app's design instead of the other way round.
 
 | Platform | What `ScannerView` does | `Scanner.available()` |
 |---|---|---|
-| Android (API 26+) | Back camera (Camera2) | `true` on devices with a camera |
-| iOS | Planned | `false` |
+| Android (API 26+) | Back or front camera (Camera2) | `true` on devices with a camera |
+| iOS (15+) | Back or front wide-angle camera (AVFoundation) | `true` on iPhones and iPads; `false` in the simulator and on Mac Catalyst |
 | Desktop, web | Shows only its children; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
 | `nsh test` (headless) | A fake camera that tests control ([Testing](#testing)) | `true` |
 
@@ -85,7 +86,9 @@ The sizes are what each adds to a stripped, LTO-built library on x86_64; arm64's
 off is still a valid name in `formats`, but reads nothing, and the decoder logs a warning naming the feature.
 `BarcodeFormat::is_enabled()` tells a Rust caller whether this build reads a format.
 
-The crate declares Android's `CAMERA` permission and ships its Java classes, so your app adds nothing for them. Your
+The crate declares Android's `CAMERA` permission and ships its Java classes, and adds iOS's `NSCameraUsageDescription`
+to the app's `Info.plist`, so your app adds nothing for them. To word the prompt iOS shows yourself, set
+`NSCameraUsageDescription` in your `nsh.json`'s `ios.infoPlist`; it wins over the crate's. Your
 development machine and CI need a Rust toolchain, since the app's hosts are built with Cargo
 ([Building with Rust](https://nsh.dev/docs/rust.md)).
 
@@ -366,9 +369,14 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo test --all-features
 android/build.sh --check     # the committed jar matches android/java
+cargo clippy --target aarch64-apple-ios -- -D warnings   # on a Mac with Xcode
 ```
 
 In `examples/scan-demo`: `nsh check`, `nsh build`, `nsh test`.
+
+To try the iOS camera on a device without a Mac, run the "iOS demo package" workflow from the Actions tab: its
+artifact is the demo as an unsigned `.ipa`, which a sideloading tool (Sideloadly, AltStore) signs with your Apple ID and
+installs.
 
 NSH packages Java as jars, never as sources, so `android/nsh-scanner.jar` is committed. After changing
 `android/java`, run `android/build.sh` and commit the jar together with the sources. It needs the JDK major version

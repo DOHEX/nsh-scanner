@@ -71,6 +71,21 @@ jobs:
           java-version-file: android/.java-version
       - run: android/build.sh --check
 
+  ios:
+    name: iOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The camera's AVFoundation code compiles only for iOS; the device's
+      # and the simulator's builds both.
+      - run: cargo clippy --target aarch64-apple-ios --locked --all-features -- -D warnings
+      - run: cargo clippy --target aarch64-apple-ios-sim --locked --all-features -- -D warnings
+
   android-camera:
     name: Android camera (emulator)
     runs-on: ubuntu-latest
