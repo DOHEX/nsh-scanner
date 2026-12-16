@@ -37,6 +37,11 @@ export function codeKey(code: DetectedBarcode) {
   return `${code.format}:${code.rawValue}`;
 }
 
+/** The zooms the demo offers, as far as the camera goes (`onReady`'s `maxZoom`): 1× and up to 2× and 4×. */
+export function zoomStops(maxZoom: number) {
+  return [1, 2, 4].filter((zoom) => zoom <= maxZoom);
+}
+
 /** The room of a code's marker: its touch target (points). */
 export const MARKER_TARGET = 48;
 

@@ -22,7 +22,7 @@ export function ResultSheet(props: {
     try {
       await Clipboard.writeText(code.rawValue);
     } catch {
-      toast("Couldn’t copy");
+      toast("Couldn’t copy", "failed");
       return;
     }
     copied.set(codeKey(code));
@@ -32,7 +32,7 @@ export function ResultSheet(props: {
   };
 
   const open = (code: DetectedBarcode) => {
-    openUrl(code.rawValue).catch(() => toast("Couldn’t open the link"));
+    openUrl(code.rawValue).catch(() => toast("Couldn’t open the link", "failed"));
   };
 
   const title = () => (props.codes.length === 1 ? "Scanned code" : `${props.codes.length} codes scanned`);

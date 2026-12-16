@@ -42,9 +42,9 @@ export function ScanScreen() {
   const openSettings = async () => {
     try {
       const { opened } = await AppSettings.open();
-      if (!opened) toast("Couldn’t open Settings");
+      if (!opened) toast("Couldn’t open Settings", "failed");
     } catch {
-      toast("Couldn’t open Settings");
+      toast("Couldn’t open Settings", "failed");
     }
   };
 

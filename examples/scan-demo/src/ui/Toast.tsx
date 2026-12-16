@@ -18,9 +18,17 @@ setInterval(() => {
   if (manager.advance(expanded()).changed) sync();
 }, TICK);
 
-/** Shows `message` briefly at the top of the screen, above any sheet. */
-export function toast(message: string) {
-  manager.push(crypto.randomUUID(), message, { timeout: TIMEOUT });
+/** What a toast tells: something done (a check), or something that could not be done (a warning). */
+export type ToastKind = "done" | "failed";
+
+interface Message {
+  text: string;
+  kind: ToastKind;
+}
+
+/** Shows `text` briefly at the top of the screen, above any sheet. */
+export function toast(text: string, kind: ToastKind = "done") {
+  manager.push(crypto.randomUUID(), { text, kind } satisfies Message, { timeout: TIMEOUT });
   sync();
 }
 
@@ -45,7 +53,7 @@ function Toaster() {
           {(t) => (
             <BaseToast
               transitionStatus={t().status}
-              accessibilityLabel={String(t().value)}
+              accessibilityLabel={(t().value as Message).text}
               swipeDirection="up"
               onDismissRequest={() => dismiss(t().id)}
               class="flex-row items-center justify-center gap-2 self-center rounded-full border border-border bg-popover px-5 py-3 shadow-lg transition-all"
@@ -53,8 +61,12 @@ function Toaster() {
               startingClass="-translate-y-2 opacity-0"
               endingClass="scale-95 opacity-0"
             >
-              <Icon name="check" tone="foreground" />
-              <Text class="text-base font-medium text-popover-foreground">{String(t().value)}</Text>
+              {(t().value as Message).kind === "done" ? (
+                <Icon name="check" tone="foreground" />
+              ) : (
+                <Icon name="triangle-alert" tone="destructive" />
+              )}
+              <Text class="text-base font-medium text-popover-foreground">{(t().value as Message).text}</Text>
             </BaseToast>
           )}
         </Each>

@@ -10,10 +10,13 @@ const glyphs = {
   check: lucide.Check,
   copy: lucide.Copy,
   "external-link": lucide.ExternalLink,
+  flashlight: lucide.Flashlight,
+  "flashlight-off": lucide.FlashlightOff,
   lock: lucide.Lock,
   "qr-code": lucide.QrCode,
   "refresh-cw": lucide.RefreshCw,
   settings: lucide.Settings,
+  "switch-camera": lucide.SwitchCamera,
   "triangle-alert": lucide.TriangleAlert,
   x: lucide.X,
 };
@@ -27,6 +30,7 @@ export type IconTone =
   | "primary"
   | "primary-foreground"
   | "secondary-foreground"
+  | "camera"
   | "on-camera"
   | "detected"
   | "detected-foreground"

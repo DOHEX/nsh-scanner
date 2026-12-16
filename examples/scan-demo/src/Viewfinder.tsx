@@ -1,9 +1,18 @@
-import { announce, cleanup, createMotion, effect, safeArea, signal, Text, View } from "nsh";
+import { announce, cleanup, createMotion, effect, safeArea, signal, Text, View, windowSize } from "nsh";
 import { BackHandler, Haptics } from "nsh/mobile";
 import { type DetectedBarcode, ScanArea, ScannerView } from "nsh-scanner";
 import { ResultSheet } from "./ResultSheet";
-import { codeKey, codeLabel, highlightBox, MARKER_TARGET, type MarkerSpot, markerSpots, scanFormats } from "./scan";
-import { Button, duration, Icon, IconButton, motion } from "./ui";
+import {
+  codeKey,
+  codeLabel,
+  highlightBox,
+  MARKER_TARGET,
+  type MarkerSpot,
+  markerSpots,
+  scanFormats,
+  zoomStops,
+} from "./scan";
+import { Button, duration, Icon, IconButton, IconToggle, motion, Segmented, toast, transition } from "./ui";
 
 /**
  * How long the camera runs on after the first code is read before it holds its frame (ms): the other codes the user
@@ -31,15 +40,24 @@ const problems: Record<CameraProblem, { title: string; description: string }> = 
  * The live camera with its scan frame. Reading a code holds the camera's frame a moment later (`SETTLE`) until the
  * result sheet closes, highlights the code in the held frame, then opens the sheet with it; several codes in the held
  * frame are marked for the user to choose one, or cancel, and closing the sheet of the code chosen brings the choice
- * back ("Scan Again" goes live). What is drawn over the held frame moves with it when the phone turns. The camera's
- * failures show over it; the ones only the screen can answer (access refused, no camera) go to `onDenied` and
- * `onUnavailable`.
+ * back ("Scan Again" goes live). What is drawn over the held frame moves with it when the phone turns. The torch, the
+ * zoom and the switch to the other camera show as the camera has them (`onReady`). The camera's failures show over it;
+ * the ones only the screen can answer (access refused, no camera) go to `onDenied` and `onUnavailable`.
  */
 export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => void }) {
   const cameraOn = signal(true);
   /** The camera's picture showed: the scan frame comes in with it. */
   const ready = signal(false);
   const problem = signal<CameraProblem | null>(null);
+  /** The torch is asked for; `canLight`: the camera running has one. */
+  const light = signal(false);
+  const canLight = signal(false);
+  /** The zoom asked for, one of `zooms`: those the camera running goes to. */
+  const zoom = signal(1);
+  const zooms = signal([1]);
+  /** The front camera is asked for; `hasFront`: the device may have one (until it says it has none). */
+  const front = signal(false);
+  const hasFront = signal(true);
   const sheetOpen = signal(false);
   /** The camera holds the frame a code was read in, from the read until the sheet closes. */
   const held = signal(false);
@@ -183,9 +201,31 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     return true;
   });
 
+  // Each camera start tells what this camera has; a zoom it does not go to falls back to the most it does.
+  const onReady = (event: { torch: boolean; maxZoom: number }) => {
+    const stops = zoomStops(event.maxZoom);
+    canLight.set(event.torch);
+    zooms.set(stops);
+    zoom.set(Math.min(zoom(), stops[stops.length - 1]));
+    ready.set(true);
+  };
+
+  // The other camera starts; the torch goes off with the camera it lit.
+  const flip = () => {
+    light.set(false);
+    front.set(!front());
+  };
+
   const onError = (event: { code: string }) => {
     clearTimeout(settle);
     settle = undefined;
+    // No front camera: the back one starts again, and the switch goes.
+    if (event.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" && front()) {
+      front.set(false);
+      hasFront.set(false);
+      toast("This device has no front camera", "failed");
+      return;
+    }
     if (event.code === "EACCES") props.onDenied();
     else if (event.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") props.onUnavailable();
     else problem.set(event.code === "EBUSY" ? "busy" : "failed");
@@ -208,8 +248,11 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
         active={cameraOn()}
         paused={held()}
         formats={scanFormats}
+        torch={light()}
+        zoom={zoom()}
+        facing={front() ? "front" : "back"}
         accessibilityLabel="Camera viewfinder"
-        onReady={() => ready.set(true)}
+        onReady={onReady}
         onScan={onScan}
         onPaused={onPaused}
         onPausedLayout={onPausedLayout}
@@ -232,6 +275,18 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
           </View>
         </If>
       </ScannerView>
+      <If when={ready() && !problem()}>
+        <CameraControls
+          hidden={held()}
+          light={canLight() ? light() : null}
+          onLight={(on) => light.set(on)}
+          zooms={zooms()}
+          zoom={zoom()}
+          onZoom={(next) => zoom.set(next)}
+          front={hasFront() ? front() : null}
+          onFlip={flip}
+        />
+      </If>
       <If when={problem()}>{(kind) => <Notice kind={kind()} onRetry={retry} />}</If>
       <ResultSheet open={sheetOpen()} codes={results()} onDismiss={() => void dismiss()} onScanAgain={scanAgain} />
     </View>
@@ -327,6 +382,67 @@ function Marker(props: { spot: MarkerSpot; delay: number; onPress: () => void })
         size="sm"
         onPress={props.onPress}
       />
+    </View>
+  );
+}
+
+/**
+ * The camera's controls: in a row along the bottom in portrait, a column along the trailing edge in landscape, out of
+ * the scan frame's way. The torch (`light`: on or off, `null` on a camera without one) leads, the zoom stops sit in
+ * the middle when there are several, and the switch to the other camera (`front`: which one runs, `null` on a device
+ * with no front camera) trails; each keeps its lane when another is missing. They arrive with the scan frame and step
+ * aside while the frame is held (`hidden`), when nothing they change would show.
+ */
+function CameraControls(props: {
+  hidden: boolean;
+  light: boolean | null;
+  onLight: (on: boolean) => void;
+  zooms: number[];
+  zoom: number;
+  onZoom: (zoom: number) => void;
+  front: boolean | null;
+  onFlip: () => void;
+}) {
+  const arrive = createMotion({ enter: motion.rise(duration.fast) });
+  return (
+    <View
+      class="pointer-events-none absolute inset-x-0 bottom-0 items-center justify-center pb-[calc(env(safe-area-inset-bottom)+24px)] landscape:left-auto landscape:top-0 landscape:pb-[env(safe-area-inset-bottom)] landscape:pr-[calc(env(safe-area-inset-right)+24px)]"
+      style={arrive.style}
+    >
+      <View
+        class={`flex-row items-center gap-4 transition landscape:flex-col ${props.hidden ? "" : "pointer-events-auto"}`}
+        style={{ opacity: props.hidden ? 0 : 1, ...transition("base", props.hidden ? "in" : "out") }}
+        accessibilityElementsHidden={props.hidden}
+      >
+        <View class="size-12">
+          <If when={props.light !== null}>
+            <IconToggle
+              icon={props.light ? "flashlight" : "flashlight-off"}
+              label="Flashlight"
+              pressed={props.light === true}
+              onChange={props.onLight}
+            />
+          </If>
+        </View>
+        <If when={props.zooms.length > 1}>
+          <Segmented
+            label="Zoom"
+            segments={props.zooms.map((zoom) => ({ value: zoom, label: `${zoom}×`, accessibilityLabel: `${zoom}× zoom` }))}
+            value={props.zoom}
+            onChange={props.onZoom}
+            vertical={windowSize().width > windowSize().height}
+          />
+        </If>
+        <View class="size-12">
+          <If when={props.front !== null}>
+            <IconButton
+              icon="switch-camera"
+              label={props.front ? "Use back camera" : "Use front camera"}
+              onPress={props.onFlip}
+            />
+          </If>
+        </View>
+      </View>
     </View>
   );
 }

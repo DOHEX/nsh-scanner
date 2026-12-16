@@ -24,8 +24,15 @@ const code = (rawValue: string, x: number, y: number): DetectedBarcode => ({
 /** What the camera sees from now on. */
 const show = (app: App, codes: Partial<DetectedBarcode>[]) => app.fake(CAMERA, "show", [codes]);
 
+/** How the camera runs. */
+const lens = async (app: App) =>
+  ((await app.fake(CAMERA, "views")) as { paused: boolean; torch: boolean; zoom: number; facing: string }[])[0];
+
 /** Whether the camera holds its frame. */
-const held = async (app: App) => ((await app.fake(CAMERA, "views")) as { paused: boolean }[])[0].paused;
+const held = async (app: App) => (await lens(app)).paused;
+
+/** Whether the toggle `selector` names is on, as screen readers hear it. */
+const on = (app: App, selector: string) => app.accessibility(selector)?.pressed === "true";
 
 /** The middle of what `selector` names. */
 const middle = (app: App, selector: string) => {
@@ -145,6 +152,41 @@ test("the markers move with their codes when the phone turns", async () => {
   await app.waitUntil(() => middle(app, markerA)[0] === 320);
   expect(middle(app, markerA)).toEqual([320, 195]);
   expect(middle(app, markerB)).toEqual([520, 195]);
+});
+
+test("the torch, the zoom and the front camera are a press away", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("label:Flashlight");
+  expect(on(app, "label:Flashlight")).toBe(false);
+  expect(on(app, "label:1× zoom")).toBe(true);
+  await app.press("label:Flashlight");
+  await app.waitUntil(() => on(app, "label:Flashlight"));
+  await app.press("label:2× zoom");
+  await app.waitUntil(() => on(app, "label:2× zoom"));
+  expect(on(app, "label:1× zoom")).toBe(false);
+  expect(await lens(app)).toMatchObject({ torch: true, zoom: 2, facing: "back" });
+  // The front camera has no torch: its button goes, and the light is off once the back camera is back.
+  await app.press("label:Use front camera");
+  await app.waitFor("label:Flashlight", { state: "gone" });
+  expect(await lens(app)).toMatchObject({ torch: false, zoom: 2, facing: "front" });
+  await app.press("label:Use back camera");
+  await app.waitFor("label:Flashlight");
+  expect(on(app, "label:Flashlight")).toBe(false);
+  expect(await lens(app)).toMatchObject({ torch: false, zoom: 2, facing: "back" });
+});
+
+test("a camera with no torch, zoom or front camera shows no buttons for them", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("label:Use front camera");
+  await app.fake(CAMERA, "device", [{ torch: false, maxZoom: 1, front: false }]);
+  await app.press("label:Use front camera");
+  await app.waitFor("This device has no front camera");
+  await app.waitFor("label:Use front camera", { state: "gone" });
+  await app.waitFor("label:Flashlight", { state: "gone" });
+  expect(app.shows("label:1× zoom")).toBe(false);
+  expect((await lens(app)).facing).toBe("back");
+  await show(app, [{ rawValue: "https://nsh.dev" }]);
+  await app.waitFor("Scanned code");
 });
 
 test("a camera another app took says so, and Try Again runs it again", async () => {
