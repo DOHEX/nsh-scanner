@@ -1,5 +1,7 @@
 # The Java classes are a committed, reproducible jar
 
+The jar is now the `classes.jar` of a committed AAR, which also carries a manifest: [0013](0013-camera-features-not-required.md).
+
 NSH packages Java libraries as jar, dex or AAR files listed in `[package.metadata.nsh.android]`, never as sources,
 and an app installs the crate as it is published, with no build step for Java. So `android/nsh-scanner.jar` is
 committed beside its sources, built by `android/build.sh`, and CI rebuilds it and fails when its classes differ.

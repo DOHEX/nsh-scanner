@@ -18,7 +18,8 @@ include = [
     "/android/java/**/*.java",
     "/android/.java-version",
     "/android/build.sh",
-    "/android/nsh-scanner.jar",
+    "/android/AndroidManifest.xml",
+    "/android/nsh-scanner.aar",
     "/README.md",
     "/CHANGELOG.md",
     "/LICENSE",
@@ -163,12 +164,13 @@ required-features = ["linear"]
 all-features = true
 targets = ["x86_64-unknown-linux-gnu"]
 
-# The camera on Android: its permission, and the Java classes of the
-# preview (android/java, built by android/build.sh) that the packages nsh
-# builds for an app carry.
+# The camera on Android: its permission, and the library the packages nsh
+# builds for an app carry (built by android/build.sh): the preview's Java
+# classes (android/java) and a manifest declaring the camera features not
+# required (android/AndroidManifest.xml, ADR 0013).
 [package.metadata.nsh.android]
 permissions = ["CAMERA"]
-libraries = ["android/nsh-scanner.jar"]
+libraries = ["android/nsh-scanner.aar"]
 
 # The camera on iOS: without a usage description the system ends an app
 # that asks for it. An app words its own in `nsh.json`'s `ios.infoPlist`.

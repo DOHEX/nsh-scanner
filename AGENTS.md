@@ -17,7 +17,8 @@ headless `nsh test` uses a fake camera. The [README](README.md) documents the AP
 - `src/`: the crate. `view.rs` and `module.rs` are the TSX surface, `decode.rs` and `format.rs` the decoder,
   `pipeline.rs` frames to codes, `android.rs` and `ios.rs` the cameras (`orientation.rs` the iOS turns, tested on
   every host), `fake.rs` the headless camera.
-- `android/java/`: the camera's Java classes; `android/nsh-scanner.jar` is their committed build (ADR 0007).
+- `android/java/`: the camera's Java classes; `android/AndroidManifest.xml`: the camera features the app's manifest
+  gets; `android/nsh-scanner.aar` is their committed build (ADR 0007, 0013).
 - `tests/`, `tests/fixtures/`: integration tests and images. `examples/scan-demo/`: a complete TSX app.
 
 ## Commands
@@ -35,7 +36,8 @@ cargo test --locked --all-features
   (`rustup target add aarch64-linux-android`; no NDK needed for clippy).
 - iOS-only code: `cargo clippy --target aarch64-apple-ios --locked -- -D warnings` (and `aarch64-apple-ios-sim`), on
   a Mac with Xcode; CI's iOS job runs both.
-- After changing `android/java`, run `android/build.sh` and commit the jar with the sources (`--check` verifies).
+- After changing `android/java` or `android/AndroidManifest.xml`, run `android/build.sh` and commit the AAR with them
+  (`--check` verifies).
 - Demo: `nsh check`, `nsh build`, `nsh test` in `examples/scan-demo` (needs the `nsh` 0.9 CLI).
 
 ## Conventions
