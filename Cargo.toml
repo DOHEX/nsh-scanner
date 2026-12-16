@@ -3,7 +3,7 @@ name = "nsh-scanner"
 description = "Live barcode and QR code scanning for Native Shell (NSH) apps, as an nshm: the camera's preview in the layout, codes decoded in Rust."
 version = "0.1.1"
 edition = "2024"
-# nsh-core 0.9's: no lower is possible. CI checks it.
+# nsh-core 0.10's: no lower is possible. CI checks it.
 rust-version = "1.97"
 license = "Apache-2.0"
 repository = "https://github.com/DOHEX/nsh-scanner"
@@ -26,7 +26,7 @@ include = [
 ]
 
 [dependencies]
-nsh-core = "0.9"
+nsh-core = "0.10"
 log = "0.4"
 serde_json = "1"
 # ZXing in Rust, decoders only: no image crate, no encoders, no result
@@ -53,13 +53,13 @@ linear = ["rxing/oned"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The host nsh builds for the app turns on the features it needs.
-nsh-platform-android = { version = "0.9", default-features = false }
+nsh-platform-android = { version = "0.10", default-features = false }
 # The app's Context, which NSH sets for crates (`Scanner.available`).
 ndk-context = "0.1.1"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # The host nsh builds for the app turns on the features it needs.
-nsh-platform-ios = { version = "0.9", default-features = false }
+nsh-platform-ios = { version = "0.10", default-features = false }
 # The camera: AVFoundation's session, its frames (CoreMedia, CoreVideo),
 # its preview layer, and the picture of a frame a pause holds.
 block2 = "0.6.2"
@@ -144,11 +144,11 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
 # Reads the PNG fixtures in tests and the benchmark.
 image = { version = "0.25", default-features = false, features = ["png"] }
 # The TypeScript declarations the CLI generates, checked in the tests.
-nsh-core = { version = "0.9", features = ["declarations"] }
+nsh-core = { version = "0.10", features = ["declarations"] }
 # Runs the component headless: what its element sends its native view.
-nsh-engine = { version = "0.9", default-features = false }
+nsh-engine = { version = "0.10", default-features = false }
 # The driver of `nsh test`, which installs the fake camera: tests/fake.rs.
-nsh-testing = { version = "0.9", default-features = false }
+nsh-testing = { version = "0.10", default-features = false }
 # Any image, turn and region the decoder may be given: tests/inputs.rs.
 proptest = { version = "1", default-features = false, features = ["std"] }
 

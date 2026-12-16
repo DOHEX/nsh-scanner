@@ -126,7 +126,7 @@ jobs:
       - uses: native-shell/setup-nsh@v1
         id: nsh
         with:
-          version: "0.9"
+          version: "0.10"
       # nsh builds the crate, its type descriptions and the headless runner
       # in the app's own target directory, which rust-cache does not see:
       # without it `nsh test` builds for about 13 minutes. A new compiler

@@ -40,7 +40,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: native-shell/setup-nsh@v1
         with:
-          version: "0.9"
+          version: "0.10"
       - run: nsh component add ios
       # Without --sign and --profile nsh writes an unsigned .app.
       - run: nsh package --target ios --id "$BUNDLE_ID" -o out

@@ -364,6 +364,7 @@ same on every platform and with any features, so it covers Android and iOS too.
 
 | nsh-scanner | NSH (`nsh-core`) | Rust |
 |---|---|---|
+| 0.2 | 0.10 | 1.97 (`nsh-core`'s) |
 | 0.1 | 0.9 | 1.97 (`nsh-core`'s) |
 
 Changes are in the [changelog](https://github.com/DOHEX/nsh-scanner/blob/main/CHANGELOG.md).

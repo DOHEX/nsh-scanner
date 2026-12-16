@@ -38,7 +38,7 @@ cargo test --locked --all-features
   a Mac with Xcode; CI's iOS job runs both.
 - After changing `android/java` or `android/AndroidManifest.xml`, run `android/build.sh` and commit the AAR with them
   (`--check` verifies).
-- Demo: `nsh check`, `nsh build`, `nsh test` in `examples/scan-demo` (needs the `nsh` 0.9 CLI).
+- Demo: `nsh check`, `nsh build`, `nsh test` in `examples/scan-demo` (needs the `nsh` 0.10 CLI).
 
 ## Conventions
 
