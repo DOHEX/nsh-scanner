@@ -156,6 +156,13 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 name = "bench"
 required-features = ["linear"]
 
+# docs.rs: every format on, so the docs are those of a build that reads
+# them all. The API is the same on every target and with any features, so
+# its default Linux build is the only one needed.
+[package.metadata.docs.rs]
+all-features = true
+targets = ["x86_64-unknown-linux-gnu"]
+
 # The camera on Android: its permission, and the Java classes of the
 # preview (android/java, built by android/build.sh) that the packages nsh
 # builds for an app carry.
