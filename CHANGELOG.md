@@ -9,6 +9,9 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ### Added
 
+- A linear code (EAN, UPC, Code 128 and the like) is reported once two
+  frames in a row read it, a 2D code at once as before: wood grain and other
+  stripes that read as a short code for a frame no longer show up as codes.
 - Cargo features for the formats: `qr` (on by default), `linear` and `2d`. An
   app that reads only QR codes no longer links the other decoders, about
   550 KB less. A format whose feature is off reads nothing, and the decoder

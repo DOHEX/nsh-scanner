@@ -252,6 +252,8 @@ These are the current limits, not promises; later releases may read more.
   Data Matrix, PDF417).
 - A code with the same format and text in view twice is reported once.
 - A code counts as new again after one second out of view.
+- A linear code is reported once two frames in a row read it, a 2D code at once: stripes that are no code (wood
+  grain, fabric) now and then read as a short linear one for a frame.
 - Frames are analyzed at up to 1280 pixels on their longer side.
 
 ## Recipes

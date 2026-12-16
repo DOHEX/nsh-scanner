@@ -279,6 +279,9 @@ pub(crate) fn scans_here() -> bool {
 ///   like) and four 2D codes (QR, Aztec, Data Matrix, PDF417).
 /// - A code of the same format and text in view twice is reported once.
 /// - A code is new again after a second out of view.
+/// - A linear code comes into view once two frames in a row read it, a
+///   2D code at once: stripes that are no code now and then read as a
+///   short linear one for a frame.
 /// - Frames are analyzed at up to 1280 pixels on their longer side.
 ///
 /// The camera runs while `active` and the app is in the foreground; the
