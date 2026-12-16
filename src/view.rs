@@ -70,7 +70,9 @@ pub struct ScannerViewProps {
     #[prop(default = false)]
     pub paused: Prop<bool>,
     /// The formats read (default `["qr_code"]`). Each one costs time on
-    /// every frame.
+    /// every frame. Only QR codes are built in by default: the linear
+    /// formats need the crate's `linear` feature, Aztec, Data Matrix and
+    /// PDF417 its `2d` feature; without it a format reads nothing.
     #[prop(default = vec![BarcodeFormat::QrCode])]
     pub formats: Prop<Vec<BarcodeFormat>>,
     /// Whether the camera's light is on (default false), for codes in the

@@ -85,6 +85,34 @@ impl BarcodeFormat {
             .map(|(format, _)| *format)
     }
 
+    /// The Cargo feature that builds its reader: `"qr"`, `"linear"` or
+    /// `"2d"`.
+    pub fn feature(self) -> &'static str {
+        if self == Self::QrCode {
+            "qr"
+        } else if self.is_linear() {
+            "linear"
+        } else {
+            "2d"
+        }
+    }
+
+    /// Whether this build reads it: its [feature](Self::feature) is on. A
+    /// format that is not is still a format, named and matched as any
+    /// other, but asking for it reads nothing.
+    pub fn is_enabled(self) -> bool {
+        const QR: bool = cfg!(feature = "qr");
+        const LINEAR: bool = cfg!(feature = "linear");
+        const MATRIX: bool = cfg!(feature = "2d");
+        if self == Self::QrCode {
+            QR
+        } else if self.is_linear() {
+            LINEAR
+        } else {
+            MATRIX
+        }
+    }
+
     /// Whether it is a linear (1D) code: bars read along a line.
     pub fn is_linear(self) -> bool {
         matches!(

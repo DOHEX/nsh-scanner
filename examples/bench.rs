@@ -6,10 +6,10 @@
 //! background; and frames with no code, which are most of a scan's frames.
 //!
 //! ```sh
-//! cargo run --release --example bench
+//! cargo run --release --example bench --features linear
 //!
 //! # On an Android device (aarch64), with the NDK's linker for the target:
-//! cargo build --release --example bench --target aarch64-linux-android
+//! cargo build --release --example bench --features linear --target aarch64-linux-android
 //! adb push target/aarch64-linux-android/release/examples/bench tests/fixtures/zxing /data/local/tmp/
 //! adb shell /data/local/tmp/bench /data/local/tmp/zxing
 //! ```

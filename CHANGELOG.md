@@ -9,6 +9,11 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ### Added
 
+- Cargo features for the formats: `qr` (on by default), `linear` and `2d`. An
+  app that reads only QR codes no longer links the other decoders, about
+  550 KB less. A format whose feature is off reads nothing, and the decoder
+  logs a warning naming the feature; `BarcodeFormat::is_enabled()` and
+  `BarcodeFormat::feature()` tell it in Rust.
 - `ScannerView`: the camera's live view on Android, reading QR codes and the
   other formats `formats` names, with `active`, `paused` and
   `accessibilityLabel`, and the `onReady`, `onScan`, `onPaused`,
