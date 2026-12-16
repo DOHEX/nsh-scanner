@@ -47,22 +47,11 @@ from them; `cargo package --list` shows them.
 
 These are done by an owner of the crate, by hand.
 
-1. **The first version is published by hand.** Trusted Publishing is set on a
-   crate that exists, so 0.1.0 is published locally, with a crates.io API
-   token (crates.io → Account Settings → API Tokens, scope `publish-new`; it
-   can be deleted afterwards):
-
-   ```sh
-   # In CHANGELOG.md: `## [Unreleased]` followed by `## [0.1.0] - <date>`.
-   cargo login
-   cargo publish --dry-run --locked
-   cargo publish --locked
-   git tag v0.1.0
-   git push origin v0.1.0
-   ```
-
-   The tag marks the release for the next release PR, which lists the commits
-   since it.
+1. **The first version was published with a token.** Trusted Publishing is
+   set on a crate that exists, so 0.1.0 was published by a workflow run by
+   hand, `.github/workflows/publish-first.yml` (in the history of #7), with a
+   crates.io token in the secret `CARGO_REGISTRY_TOKEN`. crates.io publishes
+   only for an account with a verified email address.
 2. **The trusted publisher on crates.io.** The crate's page → Settings →
    Trusted Publishing → Add: GitHub, owner `DOHEX`, repository `nsh-scanner`,
    workflow `release-plz.yml`, environment left empty. Then, optionally, turn on
@@ -70,7 +59,5 @@ These are done by an owner of the crate, by hand.
 3. **Actions may open PRs.** The repository's Settings → Actions → General →
    Workflow permissions: allow “Allow GitHub Actions to create and approve
    pull requests”. Without it, the release PR job fails.
-
-Merge the workflow only once 0.1.0 is on crates.io. Before, release-plz
-opens a release PR for 0.1.0, and merging it cannot publish: Trusted
-Publishing needs the crate to exist.
+4. **No token is left.** Delete the repository secret `CARGO_REGISTRY_TOKEN`,
+   and revoke its token on crates.io (Account Settings → API Tokens).
