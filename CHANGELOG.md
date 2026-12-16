@@ -7,6 +7,8 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-16
+
 ### Fixed
 
 - On Android the camera features are declared not required, so Google Play no
