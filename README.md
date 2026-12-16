@@ -91,7 +91,7 @@ Your app declares nothing for the camera: `nsh` reads the crate's metadata when 
 
 | Platform | What the crate adds | What your app may do |
 |---|---|---|
-| Android | The `CAMERA` permission in the manifest, and the preview's Java classes | Nothing |
+| Android | The `CAMERA` permission in the manifest, the camera features as not required, and the preview's Java classes | Nothing |
 | iOS | `NSCameraUsageDescription` in `Info.plist`, worded "The app scans codes with the camera." | Word it yourself in `nsh.json` (below); yours wins |
 
 ```json
@@ -108,6 +108,18 @@ Your app declares nothing for the camera: `nsh` reads the crate's metadata when 
 and call `Scanner.requestAccess()` from it. If the user refused, `onError` has `EACCES` and only the system settings
 can change that. An app built without the permission (not by `nsh`) gets `ERR_PERMISSION_UNDECLARED` and
 `access()` answers `"undeclared"`, instead of the system ending the app.
+
+On Android the crate declares `android.hardware.camera.any`, `android.hardware.camera` and
+`android.hardware.camera.autofocus` with `android:required="false"`. Without them, app stores such as Google Play read
+the `CAMERA` permission as needing a back camera with autofocus and hide the app from devices without one (some
+tablets, Chromebooks, TVs). The app still installs there, and `Scanner.available()` tells whether it can scan. An app
+that is nothing without a camera can make the stores require one: the features of every library the app carries are
+joined, and one declaring a feature required wins, so list an Android library (`.aar`) in `nsh.json`'s
+`android.libraries` whose manifest has
+
+```xml
+<uses-feature android:name="android.hardware.camera.any" android:required="true" />
+```
 
 ### Scan
 
@@ -522,7 +534,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo test --all-features
-android/build.sh --check     # the committed jar matches android/java
+android/build.sh --check     # the committed AAR matches android/java and android/AndroidManifest.xml
 cargo clippy --target aarch64-apple-ios -- -D warnings   # on a Mac with Xcode
 ```
 
@@ -532,8 +544,9 @@ To try the iOS camera on a device without a Mac, run the "iOS demo package" work
 artifact is the demo as an unsigned `.ipa`, which a sideloading tool (Sideloadly, AltStore) signs with your Apple ID and
 installs.
 
-NSH packages Java as jars, never as sources, so `android/nsh-scanner.jar` is committed. After changing
-`android/java`, run `android/build.sh` and commit the jar together with the sources. It needs the JDK major version
+NSH packages Java as jars and Android libraries (AARs), never as sources, so `android/nsh-scanner.aar` is committed:
+the classes of `android/java` and `android/AndroidManifest.xml`. After changing either, run `android/build.sh` and
+commit the AAR together with them. It needs the JDK major version
 in `android/.java-version` and the Android SDK's API 35 platform and build tools. It also checks that the Java
 native methods match the ones `src/android.rs` registers.
 

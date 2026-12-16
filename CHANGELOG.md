@@ -7,6 +7,13 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+### Fixed
+
+- On Android the camera features are declared not required, so Google Play no
+  longer hides an app using the scanner from devices without a back camera or
+  autofocus; `Scanner.available()` still tells whether a device can scan. An
+  app that needs a camera can require one (README, Permissions).
+
 ## [0.1.0] - 2026-12-16
 
 ### Added
