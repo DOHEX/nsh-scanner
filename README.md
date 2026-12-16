@@ -13,10 +13,6 @@ views, so the scanner fits your app's design instead of the other way round.
 
 <!-- TODO: add a screenshot or GIF of examples/scan-demo here. -->
 
-> [!NOTE]
-> 0.1 is not released yet: the crate is not on crates.io, so `nsh add nsh-scanner` and the docs.rs link do not work
-> until it is. See [Install](#install) for using it from a checkout today.
-
 ## Features
 
 - **Live camera preview** in your layout (Camera2 on Android, AVFoundation on iOS), filling the view like a photo app's
@@ -46,19 +42,16 @@ views, so the scanner fits your app's design instead of the other way round.
 
 ### Install
 
-Once 0.1 is on crates.io:
-
 ```sh
 nsh add nsh-scanner
 ```
 
-Until then, clone this repository next to your app and depend on it by path in your app's `nsh.json`, the way
-[`examples/scan-demo`](examples/scan-demo/nsh.json) does:
+which adds it to your app's `nsh.json`:
 
 ```json
 {
   "dependencies": {
-    "nsh-scanner": { "path": "../nsh-scanner" }
+    "nsh-scanner": "^0.1.0"
   }
 }
 ```
@@ -71,7 +64,7 @@ Only QR codes are built in by default. Turn on the other formats with the crate'
 ```json
 {
   "dependencies": {
-    "nsh-scanner": { "path": "../nsh-scanner", "features": ["linear"] }
+    "nsh-scanner": { "version": "^0.1.0", "features": ["linear"] }
   }
 }
 ```
@@ -348,8 +341,7 @@ and reads the next image with new readers. `try_decode` does the same without lo
 
 `ScannerViewEvent`, its variants and the error codes may grow in later releases: match with a default arm and `..`.
 
-The API documentation will be on [docs.rs](https://docs.rs/nsh-scanner) once the crate is published. Until then,
-build it locally with `cargo doc --open`.
+The API documentation is on [docs.rs](https://docs.rs/nsh-scanner).
 
 ## Versions
 

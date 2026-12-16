@@ -7,6 +7,8 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16
+
 ### Added
 
 - A linear code (EAN, UPC, Code 128 and the like) is reported once two
