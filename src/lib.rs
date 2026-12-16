@@ -56,6 +56,9 @@ mod picture;
 // camera, and in the tests.
 #[cfg(any(target_os = "android", test))]
 mod pipeline;
+// Logs of what may fail on every frame.
+#[cfg(any(target_os = "android", test))]
+mod throttle;
 mod view;
 mod wire;
 
@@ -65,7 +68,7 @@ mod android;
 use nsh_core::prelude::*;
 
 pub use crate::{
-    decode::{Decoder, DecoderOptions, DetectedBarcode, Effort},
+    decode::{DecodeError, Decoder, DecoderOptions, DetectedBarcode, Effort},
     facing::CameraFacing,
     format::BarcodeFormat,
     geometry::{Point, Rect, Region},
@@ -73,8 +76,8 @@ pub use crate::{
     module::{CameraAccess, Scanner},
     view::{
         BUSY, DENIED, FAILED, ScanArea, ScanAreaElement, ScanAreaProps, ScannerView,
-        ScannerViewElement, ScannerViewEvent, ScannerViewProps, UNAVAILABLE, VIEW_COMPONENT,
-        scan_area, scanner_view,
+        ScannerViewElement, ScannerViewEvent, ScannerViewProps, UNAVAILABLE, UNDECLARED, scan_area,
+        scanner_view,
     },
 };
 

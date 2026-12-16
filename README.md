@@ -121,8 +121,9 @@ camera that starts while paused sends `onReady` when the pause ends.
 | `EBUSY` | Another app is using the camera. |
 | `EIO` | The camera failed. |
 | `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` | There is no camera to scan with on this platform, or none facing the way `facing` asks. |
+| `ERR_PERMISSION_UNDECLARED` | The app does not declare the camera's permission: a mistake in how it was built, not the user's answer, so don't send the user to the settings. An app built by `nsh` declares it. |
 
-Rust has them as constants: `nsh_scanner::DENIED`, `BUSY`, `FAILED` and `UNAVAILABLE`. Later releases may add codes,
+Rust has them as constants: `nsh_scanner::DENIED`, `BUSY`, `FAILED`, `UNAVAILABLE` and `UNDECLARED`. Later releases may add codes,
 so give your branch a default. After an error the camera tries again when `active`
 turns true again, `facing` changes, or the app comes back from the background.
 
@@ -200,7 +201,7 @@ The area is measured whenever it or the scanner's view is laid out. Its transfor
 | Function | |
 |---|---|
 | `available(): Promise<boolean>` | Whether there is a camera that `ScannerView` can scan with. |
-| `access(): CameraAccess` | `"granted"`, `"notDetermined"`, `"denied"` or `"unavailable"`. Asks nothing. |
+| `access(): CameraAccess` | `"granted"`, `"notDetermined"`, `"denied"`, `"unavailable"` or `"undeclared"` (the app does not declare the camera's permission). Asks nothing. |
 | `requestAccess(): Promise<CameraAccess>` | Shows the system prompt when it still can. `ScannerView` asks by itself when it starts; ask earlier if you want to explain first why the app scans. |
 
 ### Pausing
@@ -286,7 +287,7 @@ await app.waitFor("https://nsh.dev");
 | `show` | `[codes]` | What the camera sees from now on (`[]` for nothing). Running, unpaused views send `onScan` for codes they hadn't seen, if in their `formats`. A code is `{ rawValue }`, optionally with `format` (default `"qr_code"`), `boundingBox` and `points` in view points; without a place it sits in the middle of the part read. |
 | `layout` | `[codes]` | Paused views rotated: `onPausedLayout` with these codes, as given. Fails if no paused view holds codes. |
 | `fail` | `[code, message?]` | Running cameras stop with `onError`. They restart when `active` turns true again or the app returns from the background. Fails if no camera runs. |
-| `access` | `[access]` | What `Scanner.access()` returns from now on (`"granted"` at first). A view starting while `"denied"` reports `EACCES`; while `"unavailable"`, `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, and `available()` is false. |
+| `access` | `[access]` | What `Scanner.access()` returns from now on (`"granted"` at first). A view starting while `"denied"` reports `EACCES`; while `"unavailable"`, `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, and `available()` is false; while `"undeclared"`, `ERR_PERMISSION_UNDECLARED`. |
 | `answer` | `[access]` | What the user answers when asked (`"granted"` at first), by `requestAccess()` or by a view starting while `"notDetermined"`. |
 | `device` | `[{ torch?, maxZoom?, front? }]` | What the camera can do from its next start: whether the back camera has a torch (`true` at first), how far it zooms (`4`), whether there is a front camera (`true`). `onReady` tells the view's. |
 | `views` | `[]` | Each `ScannerView`, in creation order: `{ running, paused, formats, torch, zoom, facing, tapToFocus }`. `torch` is whether the light is on: asked for, running, on the back camera, which has one. `zoom` is as the camera uses it, within its `maxZoom`. |
@@ -312,7 +313,11 @@ let codes = Decoder::new(options).decode(&image);
 ```
 
 The reader is a port of Java's ZXing. If it panics on an image, `decode` finds no codes in that image, logs the panic
-and reads the next image with new readers. A build with `panic = "abort"` aborts instead.
+and reads the next image with new readers. `try_decode` does the same without logging and returns
+`Err(DecodeError::ReaderPanicked)`, so you can tell such an image from one without codes. A build with
+`panic = "abort"` aborts instead.
+
+`ScannerViewEvent`, its variants and the error codes may grow in later releases: match with a default arm and `..`.
 
 The API documentation will be on [docs.rs](https://docs.rs/nsh-scanner) once the crate is published. Until then,
 build it locally with `cargo doc --open`.

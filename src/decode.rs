@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashSet,
+    fmt,
     panic::{self, AssertUnwindSafe},
 };
 
@@ -111,6 +112,25 @@ impl DetectedBarcode {
     }
 }
 
+/// Why a [`Decoder`] read no codes in an image it could have read
+/// ([`Decoder::try_decode`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DecodeError {
+    /// The reader, a port of Java's ZXing, panicked on the image.
+    ReaderPanicked,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ReaderPanicked => f.write_str("the decoder panicked on an image"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
 /// The most 2D codes read in one image.
 const MOST_MATRIX_CODES: usize = 4;
 
@@ -145,17 +165,33 @@ impl Decoder {
     /// code it can read. The reader, a port of Java's ZXing, may panic on
     /// an image it did not expect: that image finds none (the panic is
     /// logged), and the decoder reads the next with new readers. A build
-    /// with `panic = "abort"` cannot do that: it aborts.
+    /// with `panic = "abort"` cannot do that: it aborts. To tell such an
+    /// image from one without codes, use [`Decoder::try_decode`].
     pub fn decode(&mut self, image: &LumaImage<'_>) -> Vec<DetectedBarcode> {
+        self.try_decode(image).unwrap_or_else(|error| {
+            log::error!("nsh-scanner: {error}; the decoder starts over");
+            Vec::new()
+        })
+    }
+
+    /// The codes in `image`'s region once upright, as [`Decoder::decode`]
+    /// reads them, logging nothing: [`DecodeError::ReaderPanicked`] when
+    /// the reader panicked on the image, an empty list when the image
+    /// holds no code it can read. After an error the decoder reads the
+    /// next image with new readers.
+    pub fn try_decode(
+        &mut self,
+        image: &LumaImage<'_>,
+    ) -> Result<Vec<DetectedBarcode>, DecodeError> {
         if self.matrix.is_none() && self.linear.is_none() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let Some(window) = Window::of(image, self.options.region) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut pixels = std::mem::take(&mut self.pixels);
         window.copy(image, &mut pixels);
-        let codes = self.decode_window(&mut pixels, window);
+        let codes = self.try_window(&mut pixels, window);
         self.pixels = pixels;
         codes
     }
@@ -163,21 +199,31 @@ impl Decoder {
     /// The codes in `pixels`, a window's copy ([`Window::copy`]), placed in
     /// the whole upright image; the codes read are blanked out in
     /// `pixels`. The decoder's own region is not read: the window was cut
-    /// before. A panic of the reader finds none, as [`Decoder::decode`]
-    /// says.
+    /// before. A panic of the reader finds none, and is logged, as
+    /// [`Decoder::decode`] says.
+    #[cfg(any(target_os = "android", test))]
     pub(crate) fn decode_window(
         &mut self,
         pixels: &mut [u8],
         window: Window,
     ) -> Vec<DetectedBarcode> {
-        match panic::catch_unwind(AssertUnwindSafe(|| self.read_window(pixels, window))) {
-            Ok(codes) => codes,
-            Err(_) => {
-                log::error!("nsh-scanner: the decoder panicked on an image; it starts over");
-                (self.linear, self.matrix) = readers(&self.options);
-                Vec::new()
-            }
-        }
+        self.try_window(pixels, window).unwrap_or_else(|error| {
+            log::error!("nsh-scanner: {error}; the decoder starts over");
+            Vec::new()
+        })
+    }
+
+    /// [`Decoder::decode_window`], telling a panic of the reader rather
+    /// than logging it.
+    fn try_window(
+        &mut self,
+        pixels: &mut [u8],
+        window: Window,
+    ) -> Result<Vec<DetectedBarcode>, DecodeError> {
+        panic::catch_unwind(AssertUnwindSafe(|| self.read_window(pixels, window))).map_err(|_| {
+            (self.linear, self.matrix) = readers(&self.options);
+            DecodeError::ReaderPanicked
+        })
     }
 
     /// [`Decoder::decode_window`], letting the reader's panics through.

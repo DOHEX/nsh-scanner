@@ -292,8 +292,9 @@ pub(crate) struct Pipeline {
 impl Pipeline {
     /// Starts the decoding thread, which calls `tell` with the codes that
     /// came into view, and with the picture and codes of the frame a pause
-    /// holds, codes placed in the view's points, on its own thread.
-    pub(crate) fn start(tell: impl Fn(Report<'_>) + Send + 'static) -> Self {
+    /// holds, codes placed in the view's points, on its own thread. Fails
+    /// when the system makes no thread for it.
+    pub(crate) fn start(tell: impl Fn(Report<'_>) + Send + 'static) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
@@ -301,9 +302,8 @@ impl Pipeline {
         let decoding = shared.clone();
         thread::Builder::new()
             .name("nsh-scanner".into())
-            .spawn(move || decode_frames(&decoding, tell))
-            .expect("the scanner's decoding thread starts");
-        Self { shared }
+            .spawn(move || decode_frames(&decoding, tell))?;
+        Ok(Self { shared })
     }
 
     /// What the camera's thread offers frames to.
@@ -819,7 +819,7 @@ mod tests {
             Decoder::new(options).decode(&image.rotated(rotation))
         };
         let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap());
+        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap()).unwrap();
         let feeder = pipeline.feeder();
         let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let quiet = || assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
@@ -890,7 +890,7 @@ mod tests {
                 .collect()
         };
         let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap());
+        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap()).unwrap();
         let feeder = pipeline.feeder();
         let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
@@ -958,7 +958,8 @@ mod tests {
             if let Report::Scan(codes) = report {
                 tx.send(codes).unwrap();
             }
-        });
+        })
+        .unwrap();
         let feeder = pipeline.feeder();
         // A view half the frame's size: points are half its pixels.
         assert!(feeder.offer(&image, None, (120.0, 120.0), false));
@@ -1001,7 +1002,7 @@ mod tests {
         let (photo, text) = photo();
         let image = LumaImage::new(photo.as_raw(), 240, 240).unwrap();
         let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap());
+        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap()).unwrap();
         let feeder = pipeline.feeder();
         let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(feeder.offer(&image, None, (240.0, 240.0), false));
@@ -1032,7 +1033,7 @@ mod tests {
         let (photo, text) = photo();
         let image = LumaImage::new(photo.as_raw(), 240, 240).unwrap();
         let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap());
+        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap()).unwrap();
         let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
         pipeline.pause(true);
         assert_eq!(next(), Told::Held(vec![]));

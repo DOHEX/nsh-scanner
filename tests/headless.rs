@@ -15,9 +15,7 @@ use nsh_core::{
     prelude::*,
 };
 use nsh_engine::{Engine, EngineConfig, Environment, MountSink};
-use nsh_scanner::{
-    BarcodeFormat, CameraFacing, ScannerViewEvent, VIEW_COMPONENT, scan_area, scanner_view,
-};
+use nsh_scanner::{BarcodeFormat, CameraFacing, ScannerViewEvent, scan_area, scanner_view};
 use serde_json::{Value, json};
 
 struct ChannelSink(Sender<MountBatch>);
@@ -77,6 +75,10 @@ fn shows(batch: &MountBatch, wanted: &str) -> bool {
 }
 
 /// The ids of the scanner's native views mounted in `batches`.
+/// The native component of `ScannerView` on Android, as the crate names
+/// it; not a part of its API.
+const VIEW_COMPONENT: &str = "nsh-scanner/view";
+
 fn cameras(batches: &[MountBatch]) -> Vec<u32> {
     batches
         .iter()
@@ -184,7 +186,7 @@ fn ScanScreen() -> impl IntoElement {
                         .child(scan_area().w(px(320.0)).h(px(320.0)).mask_class("bg-black")),
                 )
                 .on_scan(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::Scan { codes } = event {
+                    if let ScannerViewEvent::Scan { codes, .. } = event {
                         let code = &codes[0];
                         heard.set(format!(
                             "{} {} at {},{}",
@@ -220,12 +222,12 @@ fn HoldAtScan() -> impl IntoElement {
                 .paused(move || paused.get())
                 .on_scan(move |_: &ScannerViewEvent| paused.set(true))
                 .on_paused(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::Paused { codes } = event {
+                    if let ScannerViewEvent::Paused { codes, .. } = event {
                         heard.set(format!("Held {}", codes.len()));
                     }
                 })
                 .on_paused_layout(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::PausedLayout { codes } = event {
+                    if let ScannerViewEvent::PausedLayout { codes, .. } = event {
                         heard.set(format!("Moved {}", codes.len()));
                     }
                 }),
@@ -295,6 +297,7 @@ fn Controls() -> impl IntoElement {
                     if let ScannerViewEvent::Ready {
                         torch: has_torch,
                         max_zoom,
+                        ..
                     } = event
                     {
                         heard.set(format!("Ready {has_torch} {max_zoom}"));
@@ -670,7 +673,7 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         "  rawValue: string;",
         "  boundingBox: Rect;",
         "  points: (Point)[];",
-        "export type CameraAccess = \"granted\" | \"notDetermined\" | \"denied\" | \"unavailable\";",
+        "export type CameraAccess = \"granted\" | \"notDetermined\" | \"denied\" | \"unavailable\" | \"undeclared\";",
         "export declare const Scanner: ScannerModule;",
         "  available(): Promise<boolean>;",
         "  access(): CameraAccess;",

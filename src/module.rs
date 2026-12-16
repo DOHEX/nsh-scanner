@@ -20,6 +20,11 @@ pub enum CameraAccess {
     /// There is no camera to scan with here.
     #[default]
     Unavailable,
+    /// The app does not declare the camera's permission, so the system
+    /// never lets it use the camera: a mistake in how the app was built,
+    /// not the user's answer. `ScannerView` reports it as
+    /// `ERR_PERMISSION_UNDECLARED`.
+    Undeclared,
 }
 
 /// The camera, for scanning.
@@ -41,8 +46,9 @@ impl Scanner {
     }
 
     /// What the user lets the app do with the camera now:
-    /// `"granted"`, `"notDetermined"`, `"denied"` or `"unavailable"`
-    /// (no camera to scan with). Asks the user nothing.
+    /// `"granted"`, `"notDetermined"`, `"denied"`, `"unavailable"`
+    /// (no camera to scan with) or `"undeclared"` (the app does not
+    /// declare the camera's permission). Asks the user nothing.
     pub fn access() -> CameraAccess {
         fake::installed().map_or_else(platform::access, |fake| fake.access())
     }

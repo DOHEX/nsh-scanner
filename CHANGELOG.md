@@ -31,6 +31,19 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
   `onReady` now tells what the camera can do: `{ torch, maxZoom }`. The front
   camera's preview is a mirror image, and codes are placed where it shows
   them.
+- `ERR_PERMISSION_UNDECLARED` (`nsh_scanner::UNDECLARED`) when the app does
+  not declare the camera's permission, and `"undeclared"` from
+  `Scanner.access()` then, instead of `EACCES` and `"unavailable"`: a build
+  mistake is not the user's refusal.
+- `Decoder::try_decode` and `DecodeError`: a panic of the reader as an error,
+  rather than an image without codes.
+- `ScannerViewEvent` and its variants are `#[non_exhaustive]`, so later
+  events and fields do not break Rust listeners.
+- A frame that is not read is logged at most once every 10 seconds on Android,
+  with how many were not read since.
+- If the system makes no decoding thread, the view reports `EIO` instead of
+  the app panicking.
+- `VIEW_COMPONENT` is no longer public.
 - The fake camera's `device` method sets what the camera can do (torch, zoom,
   front camera), and `views` reports each view's `torch`, `zoom`, `facing`
   and `tapToFocus`.

@@ -31,10 +31,15 @@ pub const FAILED: &str = "EIO";
 /// with here, or none facing the way `facing` asks.
 pub const UNAVAILABLE: &str = codes::UNAVAILABLE;
 
+/// The code of [`ScannerViewEvent::Error`] when the app does not declare
+/// the camera's permission: a mistake in how the app was built, which no
+/// answer of the user's changes. `nsh` declares it from this crate's
+/// metadata, so an app built by `nsh` does not see it.
+pub const UNDECLARED: &str = "ERR_PERMISSION_UNDECLARED";
+
 /// The native component of [`ScannerView`], which this crate registers on
-/// Android: for tests of the crate's own, not a part of its API.
-#[doc(hidden)]
-pub const VIEW_COMPONENT: &str = "nsh-scanner/view";
+/// Android.
+pub(crate) const VIEW_COMPONENT: &str = "nsh-scanner/view";
 
 /// The props of [`ScannerView`].
 #[derive(Debug, Clone, PartialEq, Props)]
@@ -184,12 +189,17 @@ fn region_in(view: &Measurement, area: &Measurement) -> Region {
 }
 
 /// The events of a [`ScannerView`].
+///
+/// Later releases may add events, and fields to them: match with a
+/// default arm, and with `..` in a variant's fields.
 #[derive(Debug, Clone, PartialEq, Event)]
+#[non_exhaustive]
 pub enum ScannerViewEvent {
     /// Codes came into view: those read in a frame that were not in view
     /// the moment before. A code staying in view is reported once; out of
     /// view for a moment, after the camera started again or after a pause,
     /// it is new. Each is placed in the view's points.
+    #[non_exhaustive]
     Scan {
         /// The codes, each with its text, format and place in the view.
         codes: Vec<DetectedBarcode>,
@@ -200,6 +210,7 @@ pub enum ScannerViewEvent {
     /// paused once the pause ends. Until the first, the view shows no
     /// picture: an app shows its own placeholder, and brings in what it
     /// draws over the camera here, and the controls the camera allows.
+    #[non_exhaustive]
     Ready {
         /// Whether the camera has a light `torch` turns on.
         torch: bool,
@@ -212,6 +223,7 @@ pub enum ScannerViewEvent {
     /// stops or runs meanwhile. The frame may be a little later than the
     /// one `onScan` told of, the codes moved since: draw over the held
     /// frame from these, and from `onPausedLayout`'s once it tells.
+    #[non_exhaustive]
     Paused {
         /// The codes, each with its text, format and place in the view.
         codes: Vec<DetectedBarcode>,
@@ -220,19 +232,23 @@ pub enum ScannerViewEvent {
     /// the held frame anew: `onPaused`'s codes, placed where it shows them
     /// now. The pause goes on; only what is drawn over the frame moves.
     /// Not told when `onPaused` told no codes.
+    #[non_exhaustive]
     PausedLayout {
         /// The codes, each with its text, format and place in the view.
         codes: Vec<DetectedBarcode>,
     },
     /// The camera did not start, or stopped. It tries again when `active`
     /// turns true again, or the app comes back from the background.
+    #[non_exhaustive]
     Error {
         /// [`DENIED`] (`"EACCES"`: the user does not let the app use the
         /// camera; only the system's settings change that), [`BUSY`]
         /// (`"EBUSY"`: another app has the camera), [`FAILED`] (`"EIO"`:
         /// the camera failed) or [`UNAVAILABLE`]
         /// (`"ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"`: no camera to scan with
-        /// here, or none facing the way `facing` asks).
+        /// here, or none facing the way `facing` asks), or [`UNDECLARED`]
+        /// (`"ERR_PERMISSION_UNDECLARED"`: the app does not declare the
+        /// camera's permission). Later releases may add codes.
         code: String,
         /// What went wrong, in words.
         message: String,
@@ -455,4 +471,15 @@ fn mask(
         .app_class(class)
         .inline_style(style)
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The name `tests/headless.rs` finds the camera's native view by.
+    #[test]
+    fn the_native_view_keeps_its_name() {
+        assert_eq!(VIEW_COMPONENT, "nsh-scanner/view");
+    }
 }

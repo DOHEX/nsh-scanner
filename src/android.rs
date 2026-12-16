@@ -23,6 +23,7 @@ use std::{
         atomic::{AtomicI64, AtomicU64, Ordering},
     },
     task::{Context, Poll, Wake, Waker},
+    time::Instant,
 };
 
 use nsh::{
@@ -43,7 +44,8 @@ use crate::{
     module::CameraAccess,
     picture::Chroma,
     pipeline::{Config, Feeder, Pipeline, Report},
-    view::{DENIED, FAILED, VIEW_COMPONENT},
+    throttle::{self, Throttle},
+    view::{DENIED, FAILED, UNDECLARED, VIEW_COMPONENT},
     wire,
 };
 
@@ -56,6 +58,24 @@ const CAMERA: &str = "android.permission.CAMERA";
 static FEEDERS: LazyLock<Mutex<HashMap<i64, Feeder>>> = LazyLock::new(Mutex::default);
 static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
 
+/// The log of frames that were not read: a camera that fails does so on
+/// every frame, 30 times a second.
+static FRAME_FAILURES: Throttle = Throttle::new(throttle::EVERY);
+
+/// Logs, at most once in [`throttle::EVERY`], that a frame was not read.
+fn frame_failed(error: &dyn std::fmt::Display) {
+    if let Some(held) = FRAME_FAILURES.pass(Instant::now()) {
+        if held == 0 {
+            log::warn!("nsh-scanner: a frame was not read: {error}");
+        } else {
+            log::warn!(
+                "nsh-scanner: a frame was not read: {error} ({held} more not read since the last \
+                 message)"
+            );
+        }
+    }
+}
+
 fn feeders() -> MutexGuard<'static, HashMap<i64, Feeder>> {
     FEEDERS.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -66,7 +86,21 @@ pub(crate) fn register(components: &Components) {
         VIEW_COMPONENT,
         Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> {
             match context.with_env(|env| Scanner::new(env, &context)) {
-                Ok(scanner) => Box::new(scanner),
+                Ok(Ok(scanner)) => Box::new(scanner),
+                // No decoding thread: the camera has nothing to read its
+                // frames, so the view reports it rather than the app
+                // ending.
+                Ok(Err(error)) => {
+                    log::error!("nsh-scanner: the decoding thread did not start: {error}");
+                    context.emit(
+                        "error",
+                        wire::error_json(
+                            FAILED,
+                            &format!("the scanner's decoding thread did not start: {error}"),
+                        ),
+                    );
+                    Box::new(Empty::new(&context))
+                }
                 Err(error) => {
                     log::error!(
                         "nsh-scanner: the camera's view could not be made ({error}); is the crate's Java \
@@ -100,7 +134,13 @@ struct Scanner {
 }
 
 impl Scanner {
-    fn new(env: &mut JNIEnv<'_>, context: &ComponentContext) -> nsh::jni::errors::Result<Self> {
+    /// The element's camera; the inner error when the system made no
+    /// decoding thread (the outer one is JNI's, whose exception
+    /// [`ComponentContext::with_env`] clears).
+    fn new(
+        env: &mut JNIEnv<'_>,
+        context: &ComponentContext,
+    ) -> nsh::jni::errors::Result<std::io::Result<Self>> {
         let class = class(env, context)?;
         // The frames' way into Rust: registered on the class the app's
         // loader loaded, again for each element (harmless, and right after
@@ -154,7 +194,7 @@ impl Scanner {
             .l()?;
         let camera = env.new_global_ref(camera)?;
         let tell = Attached(Some((context.clone(), camera.clone())));
-        let pipeline = Pipeline::start(move |report| {
+        let started = Pipeline::start(move |report| {
             let Some((context, camera)) = &tell.0 else {
                 return;
             };
@@ -172,8 +212,16 @@ impl Scanner {
                 }
             }
         });
+        let pipeline = match started {
+            Ok(pipeline) => pipeline,
+            Err(error) => {
+                // The camera's own thread runs from its construction.
+                env.call_method(&camera, "destroy", "()V", &[])?;
+                return Ok(Err(error));
+            }
+        };
         feeders().insert(handle, pipeline.feeder());
-        Ok(Self {
+        Ok(Ok(Self {
             camera,
             view: env.new_global_ref(view)?,
             _listener: listener,
@@ -183,7 +231,7 @@ impl Scanner {
             context: context.clone(),
             running: false,
             starts: Arc::default(),
-        })
+        }))
     }
 
     /// Runs the camera: at once when the app may use it, after the user
@@ -234,7 +282,10 @@ impl Scanner {
                 );
                 self.context.emit(
                     "error",
-                    wire::error_json(DENIED, "the app does not declare the camera's permission"),
+                    wire::error_json(
+                        UNDECLARED,
+                        "the app does not declare the camera's permission",
+                    ),
                 );
             }
             Ok(_) => refused(&self.context),
@@ -415,11 +466,11 @@ extern "system" fn frame(
                     mirrored != 0,
                 );
             }
-            Err(error) => log::warn!("nsh-scanner: a frame was not read: {error}"),
+            Err(error) => frame_failed(&error),
         }
     }));
     if read.is_err() {
-        log::error!("nsh-scanner: reading a frame panicked");
+        frame_failed(&"reading it panicked");
     }
 }
 
@@ -671,7 +722,7 @@ fn access_of(state: Permission) -> CameraAccess {
         Permission::Denied => CameraAccess::Denied,
         Permission::Undeclared => {
             log::error!("nsh-scanner: the app's manifest does not declare {CAMERA}");
-            CameraAccess::Unavailable
+            CameraAccess::Undeclared
         }
         _ => CameraAccess::Unavailable,
     }
