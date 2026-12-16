@@ -1,0 +1,68 @@
+# Releases with release-plz (release-plz.toml, docs/releasing.md).
+#
+# On each push to main, `release-pr` opens or updates the release PR: the
+# next version (from the Conventional Commits, and cargo-semver-checks
+# against the version on crates.io), Cargo.lock, and the CHANGELOG heading.
+# When that PR is merged, `release` publishes the crate to crates.io, pushes
+# the tag and creates the GitHub release.
+#
+# crates.io is reached with Trusted Publishing: the job's OIDC token
+# (`id-token: write`) is exchanged for a token that lasts minutes. No
+# registry token is stored. crates.io must name this repository and this
+# file (`release-plz.yml`) as the crate's trusted publisher.
+name: Release-plz
+
+on:
+  push:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    if: github.repository_owner == 'DOHEX'
+    permissions:
+      # The tag and the GitHub release.
+      contents: write
+      # Whether the pushed commit is a merged release PR (release_always).
+      pull-requests: read
+      # Trusted Publishing.
+      id-token: write
+    concurrency:
+      group: release-plz-release
+      cancel-in-progress: false
+    steps:
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &rust
+        uses: dtolnay/rust-toolchain@stable
+      - uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release-pr:
+    name: Release PR
+    runs-on: ubuntu-latest
+    if: github.repository_owner == 'DOHEX'
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: release-plz-pr-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - *checkout
+      - *rust
+      - uses: release-plz/action@v0.5
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
