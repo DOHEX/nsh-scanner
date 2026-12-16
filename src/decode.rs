@@ -37,7 +37,8 @@ pub enum Effort {
 #[non_exhaustive]
 pub struct DecoderOptions {
     /// The formats to look for; QR codes only by default. Each one costs
-    /// time on every image, and none finds nothing.
+    /// time on every image, and none finds nothing. A format whose Cargo
+    /// feature is off ([`BarcodeFormat::is_enabled`]) finds nothing either.
     pub formats: Vec<BarcodeFormat>,
     /// How hard to look; [`Effort::Fast`] by default.
     pub effort: Effort,
@@ -150,8 +151,23 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    /// A decoder looking for `options`' formats in their region.
+    /// A decoder looking for `options`' formats in their region. The
+    /// formats this build does not read ([`BarcodeFormat::is_enabled`])
+    /// are left out, with a warning in the log naming their features.
     pub fn new(options: DecoderOptions) -> Self {
+        let mut off: Vec<_> = options
+            .formats
+            .iter()
+            .filter(|format| !format.is_enabled())
+            .map(|format| format!("{} (feature \"{}\")", format.name(), format.feature()))
+            .collect();
+        off.dedup();
+        if !off.is_empty() {
+            log::warn!(
+                "nsh-scanner: this build reads no {}; turn the feature on to read it",
+                off.join(", ")
+            );
+        }
         let (linear, matrix) = readers(&options);
         Self {
             linear,
@@ -265,6 +281,7 @@ fn readers(
     let (linear, matrix): (Vec<_>, Vec<_>) = options
         .formats
         .iter()
+        .filter(|format| format.is_enabled())
         .partition(|format| format.is_linear());
     (reader(&linear, thorough), reader(&matrix, thorough))
 }

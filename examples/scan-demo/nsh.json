@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "nsh-scanner": {
-      "path": "../.."
+      "path": "../..",
+      "features": ["linear"]
     }
   }
 }

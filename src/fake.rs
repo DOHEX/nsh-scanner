@@ -609,8 +609,8 @@ impl ViewCamera {
         self.look();
     }
 
-    /// The codes the camera reads now: those it sees, in the formats read,
-    /// centered in the part read.
+    /// The codes the camera reads now: those it sees, in the formats read
+    /// that this build reads, centered in the part read.
     fn readable(&self) -> Vec<DetectedBarcode> {
         let (width, height) = self.size.get_untracked();
         if !(width > 0.0 && height > 0.0) {
@@ -623,7 +623,10 @@ impl ViewCamera {
         self.fake
             .in_view()
             .into_iter()
-            .filter(|in_view| formats.contains(&in_view.code.format))
+            .filter(|in_view| {
+                let format = in_view.code.format;
+                formats.contains(&format) && format.is_enabled()
+            })
             .map(|InView { mut code, placed }| {
                 if !placed {
                     code.bounding_box =

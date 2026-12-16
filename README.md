@@ -20,7 +20,8 @@ views, so the scanner fits your app's design instead of the other way round.
 ## Features
 
 - **Live camera preview** in your layout (Android Camera2), filling the view like a photo app's viewfinder.
-- **13 formats**: QR, Aztec, Data Matrix, PDF417, Code 128/39/93, Codabar, EAN-13/8, ITF, UPC-A/E.
+- **13 formats**: QR, Aztec, Data Matrix, PDF417, Code 128/39/93, Codabar, EAN-13/8, ITF, UPC-A/E. Only QR is built
+  in by default; the others are [Cargo features](#formats), so an app carries only the decoders it reads.
 - **Codes in view coordinates**: each code's bounding box and corner points are in the `ScannerView`'s points, ready
   to draw highlights over.
 - **Scan area**: a `ScanArea` limits reading to part of the view (faster) and can draw a mask outside it.
@@ -61,6 +62,29 @@ Until then, clone this repository next to your app and depend on it by path in y
 }
 ```
 
+### Formats
+
+Only QR codes are built in by default. Turn on the other formats with the crate's features, in `nsh.json` (or in
+`Cargo.toml` for a Rust app):
+
+```json
+{
+  "dependencies": {
+    "nsh-scanner": { "path": "../nsh-scanner", "features": ["linear"] }
+  }
+}
+```
+
+| Feature | Formats | Adds about |
+|---|---|---|
+| `qr` (default) | `qr_code` | 440 KB |
+| `linear` | `ean_13`, `ean_8`, `upc_a`, `upc_e`, `code_128`, `code_39`, `code_93`, `codabar`, `itf` | 140 KB |
+| `2d` | `aztec`, `data_matrix`, `pdf417` | 410 KB |
+
+The sizes are what each adds to a stripped, LTO-built library on x86_64; arm64's are close. A format whose feature is
+off is still a valid name in `formats`, but reads nothing, and the decoder logs a warning naming the feature.
+`BarcodeFormat::is_enabled()` tells a Rust caller whether this build reads a format.
+
 The crate declares Android's `CAMERA` permission and ships its Java classes, so your app adds nothing for them. Your
 development machine and CI need a Rust toolchain, since the app's hosts are built with Cargo
 ([Building with Rust](https://nsh.dev/docs/rust.md)).
@@ -72,7 +96,7 @@ import { ScanArea, ScannerView } from "nsh-scanner";
 
 <ScannerView
   class="flex-1 items-center justify-center"
-  formats={["qr_code", "ean_13"]}
+  formats={["qr_code", "ean_13"]} // ean_13 needs the `linear` feature
   onScan={({ codes }) => open(codes[0].rawValue)}
   onError={({ code }) => code === "EACCES" && showPermissionHelp()}
 >
@@ -94,7 +118,7 @@ on the sides where the element is narrower.
 |---|---|---|
 | `active` | `true` | Whether the camera runs. It also stops while the app is in the background and restarts when it comes back. |
 | `paused` | `false` | Hold a frame and stop reading. See [Pausing](#pausing). |
-| `formats` | `["qr_code"]` | The formats to read. Each extra format costs time on every frame. |
+| `formats` | `["qr_code"]` | The formats to read. Each extra format costs time on every frame. Formats other than QR need their [feature](#formats). |
 | `torch` | `false` | Light the camera's torch while it runs. Does nothing on a camera without one; `onReady` tells. |
 | `zoom` | `1` | How far to zoom in: `2` shows the middle half. Kept between 1 and the `maxZoom` that `onReady` tells. |
 | `facing` | `"back"` | Which camera: `"back"` or `"front"`. Changing it restarts the camera. See [Camera controls](#camera-controls). |
@@ -338,6 +362,7 @@ Changes are in the [changelog](CHANGELOG.md).
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo test --all-features
 android/build.sh --check     # the committed jar matches android/java
 ```
 

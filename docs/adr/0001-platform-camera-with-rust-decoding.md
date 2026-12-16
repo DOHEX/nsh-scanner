@@ -10,5 +10,5 @@ same limits, and the decoding is testable headless with image fixtures.
 
 - The decoder's cost is ours: frames are analyzed at up to 1280 pixels on their longer side, and each format asked for
   costs time on every frame.
-- rxing adds about 1.1 MiB to an arm64 library with every format (0.5 MiB with QR codes only); Cargo features per
-  format may cut that later.
+- rxing adds about 1.1 MiB to an arm64 library with every format (0.5 MiB with QR codes only). The formats are Cargo
+  features in three groups, QR codes only by default: [0010](0010-format-features.md).

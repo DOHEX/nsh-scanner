@@ -104,6 +104,7 @@ fn photos_of_qr_codes_read_as_their_text() {
 }
 
 #[test]
+#[cfg(feature = "linear")]
 fn photos_of_linear_codes_read_as_their_text() {
     read_at_least(&[
         ("ean13-3", BarcodeFormat::Ean13, Effort::Thorough, 55),
@@ -164,6 +165,7 @@ fn a_frame_stored_in_any_rotation_reads_as_the_upright_image() {
 }
 
 #[test]
+#[cfg(feature = "linear")]
 fn a_linear_code_reads_quickly_only_once_the_frame_is_upright() {
     let photo = photo("ean13-3", "01.png");
     let mut decoder = decoder(&[BarcodeFormat::Ean13], Effort::Fast, Region::WHOLE);
@@ -265,6 +267,7 @@ fn texts(codes: &[DetectedBarcode]) -> Vec<&str> {
 }
 
 #[test]
+#[cfg(feature = "linear")]
 fn a_frame_with_a_2d_and_a_linear_code_reads_both() {
     let (qr, ean) = (photo("qrcode-5", "01.png"), photo("ean13-3", "01.png"));
     let frame = side_by_side(&qr.pixels, &ean.pixels);
@@ -350,6 +353,10 @@ fn dark_corners(image: &GrayImage) -> [Point; 4] {
 fn a_2d_codes_points_are_its_corners_clockwise_from_the_top_left() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
     for (format, name, text) in GENERATED {
+        // Aztec, Data Matrix and PDF417 only with the `2d` feature.
+        if !format.is_enabled() {
+            continue;
+        }
         let code = image::open(dir.join(format!("{name}.png")))
             .unwrap()
             .to_luma8();
@@ -398,6 +405,15 @@ fn formats_not_asked_for_are_not_read() {
             "{formats:?}"
         );
     }
+}
+
+#[test]
+#[cfg(not(feature = "linear"))]
+fn formats_whose_feature_is_off_are_not_read() {
+    assert!(!BarcodeFormat::Ean13.is_enabled());
+    let photo = photo("ean13-3", "01.png");
+    let mut decoder = decoder(&[BarcodeFormat::Ean13], Effort::Thorough, Region::WHOLE);
+    assert!(decode(&mut decoder, &photo.pixels).is_empty());
 }
 
 #[test]

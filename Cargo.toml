@@ -29,16 +29,26 @@ nsh-core = "0.9"
 log = "0.4"
 serde_json = "1"
 # ZXing in Rust, decoders only: no image crate, no encoders, no result
-# parsing (its regexes and time zones), no rayon threads.
+# parsing (its regexes and time zones), no rayon threads. Its formats are
+# this crate's features.
 rxing = { version = "0.9.4", default-features = false, features = [
     "decoders",
     "encoding_rs",
-    "aztec",
-    "datamatrix",
-    "oned",
-    "pdf417",
-    "qrcode",
 ] }
+
+[features]
+# The formats the decoder reads; a format whose feature is off reads
+# nothing. Each group is what rxing builds as one. What they add to a
+# library (x86_64, LTO, stripped): QR codes about 440 KB, the linear codes
+# about 140 KB more, the other 2D codes about 410 KB more.
+default = ["qr"]
+# QR codes.
+qr = ["rxing/qrcode"]
+# The linear codes: EAN-13, EAN-8, UPC-A, UPC-E, Code 128, Code 39,
+# Code 93, Codabar and ITF.
+linear = ["rxing/oned"]
+# The 2D codes besides QR: Aztec, Data Matrix and PDF417.
+2d = ["rxing/aztec", "rxing/datamatrix", "rxing/pdf417"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The host nsh builds for the app turns on the features it needs.
@@ -57,6 +67,11 @@ nsh-engine = { version = "0.9", default-features = false }
 nsh-testing = { version = "0.9", default-features = false }
 # Any image, turn and region the decoder may be given: tests/inputs.rs.
 proptest = { version = "1", default-features = false, features = ["std"] }
+
+# The benchmark reads linear codes too.
+[[example]]
+name = "bench"
+required-features = ["linear"]
 
 # The camera on Android: its permission, and the Java classes of the
 # preview (android/java, built by android/build.sh) that the packages nsh
