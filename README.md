@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/nsh-scanner.svg)](https://crates.io/crates/nsh-scanner)
 [![docs.rs](https://img.shields.io/docsrs/nsh-scanner)](https://docs.rs/nsh-scanner)
 [![CI](https://github.com/DOHEX/nsh-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/DOHEX/nsh-scanner/actions/workflows/ci.yml)
-[![License](https://img.shields.io/crates/l/nsh-scanner.svg)](LICENSE)
+[![License](https://img.shields.io/crates/l/nsh-scanner.svg)](https://github.com/DOHEX/nsh-scanner/blob/main/LICENSE)
 
 Live QR code and barcode scanning for [Native Shell (NSH)](https://nsh.dev) apps.
 
@@ -124,7 +124,7 @@ import { ScanArea, ScannerView } from "nsh-scanner";
 </ScannerView>
 ```
 
-[`examples/scan-demo`](examples/scan-demo) is a complete app: permission screen, scan frame, highlights, choosing
+[`examples/scan-demo`](https://github.com/DOHEX/nsh-scanner/tree/main/examples/scan-demo) is a complete app: permission screen, scan frame, highlights, choosing
 one of several codes, and a result sheet.
 
 ## API
@@ -351,7 +351,9 @@ The decoder works on any grayscale image, such as the luminance plane of a camer
 use nsh_scanner::{BarcodeFormat, Decoder, DecoderOptions, LumaImage, Region, Rotation};
 
 let frame = vec![128u8; 1280 * 720];
-let image = LumaImage::new(&frame, 1280, 720)?.rotated(Rotation::Clockwise90);
+let image = LumaImage::new(&frame, 1280, 720)
+    .expect("1280 × 720 bytes")
+    .rotated(Rotation::Clockwise90);
 let options = DecoderOptions::default()
     .with_formats([BarcodeFormat::QrCode, BarcodeFormat::Ean13])
     .with_region(Region::new(0.1, 0.3, 0.8, 0.4));
@@ -376,7 +378,7 @@ same on every platform and with any features, so it covers Android and iOS too.
 |---|---|---|
 | 0.1 | 0.9 | 1.97 (`nsh-core`'s) |
 
-Changes are in the [changelog](CHANGELOG.md).
+Changes are in the [changelog](https://github.com/DOHEX/nsh-scanner/blob/main/CHANGELOG.md).
 
 ## Developing
 
@@ -400,8 +402,8 @@ NSH packages Java as jars, never as sources, so `android/nsh-scanner.jar` is com
 in `android/.java-version` and the Android SDK's API 35 platform and build tools. It also checks that the Java
 native methods match the ones `src/android.rs` registers.
 
-Design decisions are recorded in [`docs/adr`](docs/adr).
+Design decisions are recorded in [`docs/adr`](https://github.com/DOHEX/nsh-scanner/tree/main/docs/adr).
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/DOHEX/nsh-scanner/blob/main/LICENSE)
