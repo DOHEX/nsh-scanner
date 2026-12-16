@@ -428,3 +428,23 @@ fn bytes_that_are_not_an_image_are_refused() {
         }
     );
 }
+
+/// `try_decode` reads what `decode` reads, and an image without a code is
+/// no error: it holds none.
+#[test]
+fn try_decode_reads_as_decode_does() {
+    let pixels = image::open(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated/qr_code.png"),
+    )
+    .unwrap()
+    .to_luma8();
+    let image = LumaImage::new(pixels.as_raw(), pixels.width(), pixels.height()).unwrap();
+    let mut decoder = Decoder::new(DecoderOptions::default());
+    let tried = decoder.try_decode(&image).unwrap();
+    assert_eq!(tried.len(), 1);
+    assert_eq!(tried, decoder.decode(&image));
+
+    let blank = vec![128u8; 64 * 64];
+    let blank = LumaImage::new(&blank, 64, 64).unwrap();
+    assert_eq!(decoder.try_decode(&blank), Ok(Vec::new()));
+}

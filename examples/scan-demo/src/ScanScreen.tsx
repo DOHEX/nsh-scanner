@@ -11,6 +11,8 @@ const phases: Record<CameraAccess, Phase> = {
   notDetermined: "explain",
   denied: "denied",
   unavailable: "unavailable",
+  // A build without the camera's permission: nothing the user can do.
+  undeclared: "unavailable",
 };
 
 /** The scanner as the camera allows it: what the user can scan with, and what they must do first. */

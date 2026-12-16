@@ -61,6 +61,7 @@ fn Screen() -> impl IntoElement {
                     if let ScannerViewEvent::Ready {
                         torch: lit,
                         max_zoom,
+                        ..
                     } = event
                     {
                         can.set(format!("torch {lit}, zoom {max_zoom}"));
@@ -68,17 +69,17 @@ fn Screen() -> impl IntoElement {
                     note("ready".into());
                 })
                 .on_scan(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::Scan { codes } = event {
+                    if let ScannerViewEvent::Scan { codes, .. } = event {
                         note(format!("scan {}", heard(codes)));
                     }
                 })
                 .on_paused(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::Paused { codes } = event {
+                    if let ScannerViewEvent::Paused { codes, .. } = event {
                         note(format!("paused {}", heard(codes)));
                     }
                 })
                 .on_paused_layout(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::PausedLayout { codes } = event {
+                    if let ScannerViewEvent::PausedLayout { codes, .. } = event {
                         note(format!("moved {}", heard(codes)));
                     }
                 })
@@ -264,6 +265,17 @@ fn a_camera_fails_or_waits_for_the_user() {
         "ready; error EBUSY; ready; scan a@200,400; error EACCES; ready; scan a@200,400",
     );
     assert_eq!(Scanner::access(), CameraAccess::Granted);
+
+    // An app built without the camera's permission: not the user's answer.
+    fake(&mut app, "access", json!(["undeclared"])).unwrap();
+    assert_eq!(Scanner::access(), CameraAccess::Undeclared);
+    app.press("Stop").unwrap();
+    app.press("Start").unwrap();
+    log_is(
+        &mut app,
+        "ready; error EBUSY; ready; scan a@200,400; error EACCES; ready; scan a@200,400; \
+         error ERR_PERMISSION_UNDECLARED",
+    );
 }
 
 /// Waits until the app shows `wanted` of what the camera can do.

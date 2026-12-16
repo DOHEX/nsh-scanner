@@ -36,7 +36,7 @@ use crate::{
     format::BarcodeFormat,
     geometry::{Rect, Region},
     module::CameraAccess,
-    view::{DENIED, ScannerViewEvent, ScannerViewProps, UNAVAILABLE},
+    view::{DENIED, ScannerViewEvent, ScannerViewProps, UNAVAILABLE, UNDECLARED},
     wire,
 };
 
@@ -309,8 +309,9 @@ fn access_of(args: &[JsonValue]) -> Result<CameraAccess, String> {
         "notDetermined" => Ok(CameraAccess::NotDetermined),
         "denied" => Ok(CameraAccess::Denied),
         "unavailable" => Ok(CameraAccess::Unavailable),
+        "undeclared" => Ok(CameraAccess::Undeclared),
         other => Err(format!(
-            "no access {other:?} (granted, notDetermined, denied, unavailable)"
+            "no access {other:?} (granted, notDetermined, denied, unavailable, undeclared)"
         )),
     }
 }
@@ -582,6 +583,10 @@ impl ViewCamera {
             CameraAccess::Unavailable => {
                 Some((UNAVAILABLE, "there is no camera to scan with here"))
             }
+            CameraAccess::Undeclared => Some((
+                UNDECLARED,
+                "the app does not declare the camera's permission",
+            )),
             _ => Some((DENIED, "the user does not let the app use the camera")),
         };
         if let Some((code, message)) = refused {
