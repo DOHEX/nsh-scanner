@@ -9,7 +9,7 @@ use nsh_core::JsonValue;
 use serde_json::json;
 
 use crate::{
-    decode::DetectedBarcode,
+    decode::{DetectedBarcode, Sequence},
     facing::CameraFacing,
     format::BarcodeFormat,
     geometry::{Point, Rect, Region},
@@ -59,9 +59,11 @@ pub(crate) fn scan_json(codes: &[DetectedBarcode]) -> JsonValue {
     let codes: Vec<JsonValue> = codes
         .iter()
         .map(|code| {
-            json!({
+            let mut json = json!({
                 "rawValue": code.raw_value,
+                "bytes": code.bytes,
                 "format": code.format.name(),
+                "gs1": code.gs1,
                 "boundingBox": {
                     "x": code.bounding_box.x,
                     "y": code.bounding_box.y,
@@ -69,7 +71,15 @@ pub(crate) fn scan_json(codes: &[DetectedBarcode]) -> JsonValue {
                     "height": code.bounding_box.height,
                 },
                 "points": code.points.iter().map(|p| json!({ "x": p.x, "y": p.y })).collect::<Vec<_>>(),
-            })
+            });
+            if let Some(sequence) = code.sequence {
+                json["sequence"] = json!({
+                    "index": sequence.index,
+                    "total": sequence.total,
+                    "parity": sequence.parity,
+                });
+            }
+            json
         })
         .collect();
     json!({ "codes": codes })
@@ -86,11 +96,26 @@ pub(crate) fn codes_of(data: &JsonValue) -> Vec<DetectedBarcode> {
         .collect()
 }
 
-/// A code as TS has it (`{ rawValue, format, boundingBox, points }`);
-/// `None` without a text, or of no format this crate offers. A missing
-/// box or point list is empty.
+/// A code as TS has it (`{ rawValue, bytes, format, gs1, sequence,
+/// boundingBox, points }`); `None` without a text, of no format this crate
+/// offers, or with `bytes` or a `sequence` that are none. Missing bytes are
+/// the text's UTF-8; a missing `gs1` false; a missing box or point list
+/// empty.
 pub(crate) fn code_of(code: &JsonValue) -> Option<DetectedBarcode> {
     let format = BarcodeFormat::from_name(code.get("format")?.as_str()?)?;
+    let raw_value = code.get("rawValue")?.as_str()?.to_owned();
+    let bytes = match code.get("bytes") {
+        None | Some(JsonValue::Null) => raw_value.as_bytes().to_vec(),
+        Some(bytes) => bytes_of(bytes)?,
+    };
+    let gs1 = match code.get("gs1") {
+        None | Some(JsonValue::Null) => false,
+        Some(gs1) => gs1.as_bool()?,
+    };
+    let sequence = match code.get("sequence") {
+        None | Some(JsonValue::Null) => None,
+        Some(sequence) => Some(sequence_of(sequence)?),
+    };
     let points: Vec<Point> = code
         .get("points")
         .and_then(JsonValue::as_array)
@@ -107,11 +132,37 @@ pub(crate) fn code_of(code: &JsonValue) -> Option<DetectedBarcode> {
         )
     });
     Some(DetectedBarcode {
-        raw_value: code.get("rawValue")?.as_str()?.to_owned(),
+        raw_value,
+        bytes,
         format,
+        gs1,
+        sequence,
         bounding_box,
         points,
     })
+}
+
+/// A code's `bytes`: an array of numbers 0 to 255, or the object of its
+/// indices a `Uint8Array` crosses to JSON as (`{ "0": 255 }`; `{}` empty),
+/// which a test's `app.fake` sends.
+fn bytes_of(json: &JsonValue) -> Option<Vec<u8>> {
+    let byte = |value: &JsonValue| u8::try_from(value.as_u64()?).ok();
+    match json {
+        JsonValue::Array(bytes) => bytes.iter().map(byte).collect(),
+        JsonValue::Object(bytes) => (0..bytes.len())
+            .map(|n| byte(bytes.get(&n.to_string())?))
+            .collect(),
+        _ => None,
+    }
+}
+
+/// A code's `sequence`: `{ index, total, parity }`, an index below a total
+/// of 1 to 16, a parity of a byte.
+fn sequence_of(json: &JsonValue) -> Option<Sequence> {
+    let field = |name| u32::try_from(json.get(name)?.as_u64()?).ok();
+    let (index, total) = (field("index")?, field("total")?);
+    let parity = field("parity")?;
+    (index < total && total <= 16 && parity <= 0xff).then(|| Sequence::new(index, total, parity))
 }
 
 /// What a `ready` event tells of the camera that started: whether it has a
@@ -190,17 +241,74 @@ mod tests {
         ];
         let code = DetectedBarcode {
             raw_value: "https://nsh.dev".into(),
+            bytes: b"https://nsh.dev".to_vec(),
             format: BarcodeFormat::DataMatrix,
             bounding_box: Rect::around(&points),
             points,
+            ..DetectedBarcode::default()
         };
         let ean = DetectedBarcode {
             raw_value: "9780764544200".into(),
+            bytes: b"9780764544200".to_vec(),
             format: BarcodeFormat::Ean13,
             ..DetectedBarcode::default()
         };
-        let codes = vec![code, ean];
+        let binary = DetectedBarcode {
+            raw_value: "\0\u{ff}".into(),
+            bytes: vec![0x00, 0xff],
+            sequence: Some(Sequence::new(1, 3, 0x5a)),
+            ..DetectedBarcode::default()
+        };
+        let gs1 = DetectedBarcode {
+            raw_value: "0109501101530003".into(),
+            bytes: b"0109501101530003".to_vec(),
+            format: BarcodeFormat::Code128,
+            gs1: true,
+            ..DetectedBarcode::default()
+        };
+        let codes = vec![code, ean, binary, gs1];
         assert_eq!(codes_of(&scan_json(&codes)), codes);
+    }
+
+    #[test]
+    fn a_code_without_bytes_holds_its_texts_utf8() {
+        let code = code_of(&json!({ "rawValue": "café", "format": "qr_code" })).unwrap();
+        assert_eq!(code.bytes, "café".as_bytes());
+        assert!(!code.gs1);
+        assert_eq!(code.sequence, None);
+    }
+
+    #[test]
+    fn bytes_and_sequences_that_are_none_are_refused() {
+        let code = |extra: JsonValue| {
+            let mut json = json!({ "rawValue": "x", "format": "qr_code" });
+            json.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            code_of(&json)
+        };
+        assert_eq!(code(json!({ "bytes": [0, 255] })).unwrap().bytes, [0, 255]);
+        // A Uint8Array, as JSON has it.
+        assert_eq!(
+            code(json!({ "bytes": { "0": 7, "1": 255 } }))
+                .unwrap()
+                .bytes,
+            [7, 255]
+        );
+        assert_eq!(code(json!({ "bytes": {} })).unwrap().bytes, [0u8; 0]);
+        for wrong in [
+            json!({ "bytes": [256] }),
+            json!({ "bytes": [-1] }),
+            json!({ "bytes": "x" }),
+            json!({ "bytes": { "1": 7 } }),
+            json!({ "gs1": "yes" }),
+            json!({ "sequence": { "index": 3, "total": 3, "parity": 0 } }),
+            json!({ "sequence": { "index": 0, "total": 17, "parity": 0 } }),
+            json!({ "sequence": { "index": 0, "total": 2, "parity": 256 } }),
+            json!({ "sequence": { "index": 0, "total": 2 } }),
+        ] {
+            assert_eq!(code(wrong.clone()), None, "{wrong}");
+        }
     }
 
     #[test]

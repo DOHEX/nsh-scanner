@@ -5,7 +5,10 @@ import { codeLabel, MARKER_SPACING, markerSpots } from "./scan";
 /** A code `size` points square at (`x`, `y`). */
 const code = (rawValue: string, x: number, y: number, size = 60, format: BarcodeFormat = "qr_code"): DetectedBarcode => ({
   rawValue,
+  // The text's bytes: these are ASCII.
+  bytes: Uint8Array.from(rawValue, (c) => c.charCodeAt(0)),
   format,
+  gs1: false,
   boundingBox: { x, y, width: size, height: size },
   points: [],
 });

@@ -7,8 +7,10 @@ use std::{
 };
 
 use nsh_core::prelude::*;
+#[cfg(any(feature = "qr", feature = "2d"))]
+use rxing::Reader;
 use rxing::{
-    BinaryBitmap, DecodeHints, Luma8Source, MultiUseMultiFormatReader, RXingResult,
+    Binarizer, BinaryBitmap, DecodeHints, Luma8Source, MultiUseMultiFormatReader, RXingResult,
     RXingResultMetadataType, RXingResultMetadataValue, common::HybridBinarizer,
 };
 
@@ -82,10 +84,27 @@ impl DecoderOptions {
 #[derive(Debug, Clone, PartialEq, Default, JsObject)]
 #[non_exhaustive]
 pub struct DetectedBarcode {
-    /// The text the code holds.
+    /// The text the code holds. A GS1 code's (`gs1`) ends each field of
+    /// varying length that another follows with a GS character
+    /// (`"\u{1d}"`).
     pub raw_value: String,
+    /// The bytes the code holds, as they were encoded: for content that is
+    /// no text (a key, compressed data), or text in a character set of its
+    /// own. A code without a character set (ECI) reads in `raw_value` one
+    /// character for each byte, except a QR code's text in UTF-8 or
+    /// Shift_JIS; `bytes` is what it holds either way. The README's "Limits"
+    /// tells where they may differ.
+    pub bytes: Vec<u8>,
     /// The code's format.
     pub format: BarcodeFormat,
+    /// Whether the code holds GS1 data (product, batch, expiry: GS1-128,
+    /// GS1 QR codes and GS1 Data Matrix): application identifiers, each
+    /// followed by its data, in `raw_value`. The same text without GS1 is
+    /// an ordinary code.
+    pub gs1: bool,
+    /// The code's place among the codes that hold one content together
+    /// (QR codes' Structured Append); none for a code alone.
+    pub sequence: Option<Sequence>,
     /// The smallest rectangle holding `points`; for a linear code, a
     /// line's width only.
     pub bounding_box: Rect,
@@ -110,6 +129,34 @@ impl DetectedBarcode {
         }
         self.bounding_box = Rect::around(&self.points);
         self
+    }
+}
+
+/// A code's place among the codes that hold one content together, as QR
+/// codes' Structured Append tells it: join the `bytes` of the codes of a
+/// `total` with the same `parity`, in the order of their `index`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, JsObject)]
+#[non_exhaustive]
+pub struct Sequence {
+    /// Which of them it is: 0 for the first.
+    pub index: u32,
+    /// How many codes hold the content: 2 to 16.
+    pub total: u32,
+    /// The parity of the whole content (its bytes XORed, 0 to 255), the
+    /// same in each of its codes: codes of another content have another,
+    /// mostly.
+    pub parity: u32,
+}
+
+impl Sequence {
+    /// The place `index` (0 for the first) among `total` codes of content
+    /// whose parity is `parity`.
+    pub fn new(index: u32, total: u32, parity: u32) -> Self {
+        Self {
+            index,
+            total,
+            parity,
+        }
     }
 }
 
@@ -168,7 +215,7 @@ pub struct Decoder {
     linear: Option<MultiUseMultiFormatReader>,
     /// The 2D formats asked for: each code blanked out once read, so the
     /// next read finds another.
-    matrix: Option<MultiUseMultiFormatReader>,
+    matrix: Option<MatrixReader>,
     /// What the readers were made for, to make them anew after a panic.
     options: DecoderOptions,
     /// The upright pixels of the region of the image being read.
@@ -276,11 +323,12 @@ impl Decoder {
         if let Some(reader) = &mut self.linear
             && let Some(result) = read(reader, pixels, window)
         {
-            codes.extend(detected(&result, &points_of(&result, window), window));
+            let points = points_of(&result, window);
+            codes.extend(detected(&result, &points, window));
         }
         if let Some(reader) = &mut self.matrix {
             for _ in 0..MOST_MATRIX_CODES {
-                let Some(result) = read(reader, pixels, window) else {
+                let Some(result) = reader.read(pixels, window) else {
                     break;
                 };
                 let points = points_of(&result, window);
@@ -296,27 +344,25 @@ impl Decoder {
 
 /// The readers of `options`' linear formats and of its 2D formats; `None`
 /// for a kind it has none of.
-fn readers(
-    options: &DecoderOptions,
-) -> (
-    Option<MultiUseMultiFormatReader>,
-    Option<MultiUseMultiFormatReader>,
-) {
+fn readers(options: &DecoderOptions) -> (Option<MultiUseMultiFormatReader>, Option<MatrixReader>) {
     let thorough = options.effort == Effort::Thorough;
     let (linear, matrix): (Vec<_>, Vec<_>) = options
         .formats
         .iter()
+        .copied()
         .filter(|format| format.is_enabled())
         .partition(|format| format.is_linear());
-    (reader(&linear, thorough), reader(&matrix, thorough))
+    let linear = (!linear.is_empty()).then(|| {
+        let mut reader = MultiUseMultiFormatReader::default();
+        reader.set_hints(&hints(&linear, thorough));
+        reader
+    });
+    (linear, MatrixReader::new(&matrix, hints(&matrix, thorough)))
 }
 
-/// A reader of `formats`; `None` for none.
-fn reader(formats: &[&BarcodeFormat], thorough: bool) -> Option<MultiUseMultiFormatReader> {
-    if formats.is_empty() {
-        return None;
-    }
-    let hints = DecodeHints {
+/// The hints of a reader of `formats`.
+fn hints(formats: &[BarcodeFormat], thorough: bool) -> DecodeHints {
+    DecodeHints {
         PossibleFormats: Some(
             formats
                 .iter()
@@ -325,11 +371,20 @@ fn reader(formats: &[&BarcodeFormat], thorough: bool) -> Option<MultiUseMultiFor
         ),
         TryHarder: Some(thorough),
         AlsoInverted: Some(thorough),
+        // Code 128's reader then tells each FNC1 after the first, which
+        // ends a GS1 field of varying length, as a GS character, rather
+        // than leaving it out (the fields would run together). Only it
+        // reads this hint.
+        AssumeGs1: Some(true),
         ..DecodeHints::default()
-    };
-    let mut reader = MultiUseMultiFormatReader::default();
-    reader.set_hints(&hints);
-    Some(reader)
+    }
+}
+
+/// `pixels`, a window's copy, as rxing reads them.
+fn bitmap(pixels: &[u8], window: Window) -> BinaryBitmap<HybridBinarizer<Luma8Source<'_>>> {
+    let source = Luma8Source::new_with_slice(pixels, window.width, window.height)
+        .expect("the window's pixels are width × height bytes");
+    BinaryBitmap::new(HybridBinarizer::new(source))
 }
 
 /// The code `reader` reads in `pixels`; `None` when there is none it can
@@ -339,12 +394,98 @@ fn read(
     pixels: &[u8],
     window: Window,
 ) -> Option<RXingResult> {
-    let source = Luma8Source::new_with_slice(pixels, window.width, window.height)
-        .expect("the window's pixels are width × height bytes");
-    let mut bitmap = BinaryBitmap::new(HybridBinarizer::new(source));
     // An error is a code not found, or one found that does not read: either
     // way none here.
-    reader.decode_with_state(&mut bitmap).ok()
+    reader.decode_with_state(&mut bitmap(pixels, window)).ok()
+}
+
+/// The readers of the 2D formats asked for, each tried in turn: QR codes,
+/// Data Matrix, Aztec, PDF417. rxing's `MultiUseMultiFormatReader` tries
+/// them too, but after its QR reader ported from zxing-cpp it tries its
+/// older one, which gives a code's codewords where the first gives the
+/// bytes it holds, and costs most frames, which hold no code, a second
+/// QR read (ADR 0014).
+struct MatrixReader {
+    hints: DecodeHints,
+    /// rxing's QR reader ported from zxing-cpp.
+    #[cfg(feature = "qr")]
+    qr: Option<rxing::qrcode::cpp_port::QrReader>,
+    #[cfg(feature = "2d")]
+    data_matrix: Option<rxing::datamatrix::DataMatrixReader>,
+    #[cfg(feature = "2d")]
+    aztec: Option<rxing::aztec::AztecReader>,
+    #[cfg(feature = "2d")]
+    pdf417: Option<rxing::pdf417::PDF417Reader>,
+}
+
+impl MatrixReader {
+    /// The readers of `formats`, all 2D and enabled, with `hints`; `None`
+    /// for none.
+    fn new(formats: &[BarcodeFormat], hints: DecodeHints) -> Option<Self> {
+        if formats.is_empty() {
+            return None;
+        }
+        Some(Self {
+            hints,
+            #[cfg(feature = "qr")]
+            qr: asked(formats, BarcodeFormat::QrCode),
+            #[cfg(feature = "2d")]
+            data_matrix: asked(formats, BarcodeFormat::DataMatrix),
+            #[cfg(feature = "2d")]
+            aztec: asked(formats, BarcodeFormat::Aztec),
+            #[cfg(feature = "2d")]
+            pdf417: asked(formats, BarcodeFormat::Pdf417),
+        })
+    }
+
+    /// The code read in `pixels`, a window's copy; light on dark too when
+    /// the hints say so, as `MultiUseMultiFormatReader` reads.
+    fn read(&mut self, pixels: &[u8], window: Window) -> Option<RXingResult> {
+        let mut bitmap = bitmap(pixels, window);
+        if let Some(found) = self.read_formats(&mut bitmap) {
+            return Some(found);
+        }
+        if self.hints.AlsoInverted != Some(true) {
+            return None;
+        }
+        bitmap.invert();
+        self.read_formats(&mut bitmap)
+    }
+
+    /// The code the first reader to read one reads in `bitmap`.
+    fn read_formats<B: Binarizer>(&mut self, bitmap: &mut BinaryBitmap<B>) -> Option<RXingResult> {
+        let hints = &self.hints;
+        // An error is a code not found, or one found that does not read:
+        // either way none here.
+        #[cfg(feature = "qr")]
+        if let Some(reader) = &mut self.qr
+            && let Ok(result) = reader.decode_with_hints(bitmap, hints)
+        {
+            return Some(result);
+        }
+        #[cfg(feature = "2d")]
+        {
+            if let Some(reader) = &mut self.data_matrix
+                && let Ok(result) = reader.decode_with_hints(bitmap, hints)
+            {
+                return Some(result);
+            }
+            if let Some(reader) = &mut self.aztec
+                && let Ok(result) = reader.decode_with_hints(bitmap, hints)
+            {
+                return Some(result);
+            }
+            if let Some(reader) = &mut self.pdf417
+                && let Ok(result) = reader.decode_with_hints(bitmap, hints)
+            {
+                return Some(result);
+            }
+        }
+        // Without a 2D format built in, there is no reader to try.
+        #[cfg(not(any(feature = "qr", feature = "2d")))]
+        let _ = (bitmap, hints);
+        None
+    }
 }
 
 /// Paints the code at `points` (the window's pixels) with its own mean
@@ -447,18 +588,100 @@ fn clockwise(corners: &mut [Point]) {
     corners.rotate_left(first);
 }
 
+/// A reader of `format` when `formats` has it.
+#[cfg(any(feature = "qr", feature = "2d"))]
+fn asked<T: Default>(formats: &[BarcodeFormat], format: BarcodeFormat) -> Option<T> {
+    formats.contains(&format).then(T::default)
+}
+
 /// What rxing read in `window`, found at `points` of its pixels, placed in
 /// the whole upright image; `None` for a format this crate does not offer.
 fn detected(result: &RXingResult, points: &[Point], window: Window) -> Option<DetectedBarcode> {
     let format = BarcodeFormat::from_rxing(result.getBarcodeFormat())?;
+    let metadata = result.getRXingResultMetadata();
+    let symbology = match metadata.get(&RXingResultMetadataType::SYMBOLOGY_IDENTIFIER) {
+        Some(RXingResultMetadataValue::SymbologyIdentifier(id)) => id.as_str(),
+        _ => "",
+    };
+    let text = result.getText();
+    // With `AssumeGs1`, Code 128's reader starts a GS1-128 code's text with
+    // its symbology identifier, as Java's ZXing does.
+    let text = match symbology {
+        GS1_128 => text.strip_prefix(GS1_128).unwrap_or(text),
+        _ => text,
+    };
+    // rxing's QR reader ported from zxing-cpp gives the bytes a code holds
+    // as its raw bytes; the other readers give their codewords there, or
+    // nothing.
+    let bytes = match format {
+        BarcodeFormat::QrCode => result.getRawBytes().to_vec(),
+        _ => text_bytes(text, declares_eci(symbology)),
+    };
     let points: Vec<Point> = points
         .iter()
         .map(|point| window.to_image(point.x, point.y))
         .collect();
     Some(DetectedBarcode {
-        raw_value: result.getText().to_owned(),
+        raw_value: text.to_owned(),
+        bytes,
         format,
+        gs1: is_gs1(symbology),
+        sequence: sequence(result),
         bounding_box: Rect::around(&points),
         points,
     })
+}
+
+/// The symbology identifier (ISO/IEC 15424) of a GS1-128 code.
+const GS1_128: &str = "]C1";
+
+/// Whether a code of symbology identifier `id` holds GS1 data: GS1-128,
+/// a QR code or a Data Matrix with FNC1 first (with an ECI or without).
+fn is_gs1(id: &str) -> bool {
+    matches!(id, GS1_128 | "]Q3" | "]Q4" | "]d2" | "]d5")
+}
+
+/// Whether a code of symbology identifier `id` declares its character set
+/// (an ECI). rxing tells it of QR codes and Data Matrix only: its Aztec
+/// and PDF417 identifiers say none whatever the code declares.
+fn declares_eci(id: &str) -> bool {
+    matches!(id, "]Q2" | "]Q4" | "]Q6" | "]d4" | "]d5" | "]d6")
+}
+
+/// The bytes a code of `text` holds, as rxing reads its bytes into text:
+/// without an ECI each byte a character (ISO-8859-1), so a text of only
+/// such characters is one byte each; else its UTF-8, exact where the
+/// code's character set is UTF-8.
+fn text_bytes(text: &str, eci: bool) -> Vec<u8> {
+    if !eci
+        && let Some(bytes) = text
+            .chars()
+            .map(|c| u8::try_from(u32::from(c)).ok())
+            .collect()
+    {
+        return bytes;
+    }
+    text.as_bytes().to_vec()
+}
+
+/// The place of the code `result` read among the codes of one content
+/// (Structured Append), which rxing tells of QR codes: their number, the
+/// code's index in the high nibble and their total less one in the low
+/// one, and the content's parity.
+fn sequence(result: &RXingResult) -> Option<Sequence> {
+    let metadata = result.getRXingResultMetadata();
+    let Some(RXingResultMetadataValue::StructuredAppendSequence(number)) =
+        metadata.get(&RXingResultMetadataType::STRUCTURED_APPEND_SEQUENCE)
+    else {
+        return None;
+    };
+    let Some(RXingResultMetadataValue::StructuredAppendParity(parity)) =
+        metadata.get(&RXingResultMetadataType::STRUCTURED_APPEND_PARITY)
+    else {
+        return None;
+    };
+    let (number, parity) = (u8::try_from(*number).ok()?, u8::try_from(*parity).ok()?);
+    let parity = u32::from(parity);
+    let (index, total) = (u32::from(number >> 4), u32::from(number & 0xf) + 1);
+    (index < total).then(|| Sequence::new(index, total, parity))
 }

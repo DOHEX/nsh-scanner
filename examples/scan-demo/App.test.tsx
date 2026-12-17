@@ -16,7 +16,10 @@ const camera = (access: string) => ({
 /** A QR code 40 points square centered at (`x`, `y`) of the camera's view. */
 const code = (rawValue: string, x: number, y: number): DetectedBarcode => ({
   rawValue,
+  // The text's bytes: these are ASCII.
+  bytes: Uint8Array.from(rawValue, (c) => c.charCodeAt(0)),
   format: "qr_code",
+  gs1: false,
   boundingBox: { x: x - 20, y: y - 20, width: 40, height: 40 },
   points: [],
 });

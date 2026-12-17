@@ -22,6 +22,9 @@ views, so the scanner fits your app's design instead of the other way round.
   viewfinder.
 - **13 formats**: QR, Aztec, Data Matrix, PDF417, Code 128/39/93, Codabar, EAN-13/8, ITF, UPC-A/E. Only QR is built
   in by default; the others are [Cargo features](#formats), so an app carries only the decoders it reads.
+- **What a code holds, all of it**: its text, and its bytes as they were encoded (binary content, any character set),
+  whether it holds GS1 data (GS1-128, GS1 QR and Data Matrix, fields apart), and its place among the QR codes that
+  hold one content (Structured Append).
 - **Codes in view coordinates**: each code's bounding box and corner points are in the `ScannerView`'s points, ready
   to draw highlights over.
 - **Scan area**: a `ScanArea` limits reading to part of the view (faster) and can draw a mask outside it.
@@ -54,7 +57,7 @@ which adds it to your app's `nsh.json`:
 ```json
 {
   "dependencies": {
-    "nsh-scanner": "^0.1.0"
+    "nsh-scanner": "^0.2.0"
   }
 }
 ```
@@ -67,7 +70,7 @@ Only QR codes are built in by default. Turn on the other formats with the crate'
 ```json
 {
   "dependencies": {
-    "nsh-scanner": { "version": "^0.1.0", "features": ["linear"] }
+    "nsh-scanner": { "version": "^0.2.0", "features": ["linear"] }
   }
 }
 ```
@@ -190,12 +193,34 @@ turns true again, `facing` changes, or the app comes back from the background.
 
 ```ts
 interface DetectedBarcode {
-  rawValue: string;
+  rawValue: string; // the text
+  bytes: Uint8Array; // the bytes, as they were encoded
   format: BarcodeFormat;
+  gs1: boolean; // whether it holds GS1 data
+  sequence?: Sequence | null; // its place among the QR codes of one content
   boundingBox: Rect; // { x, y, width, height }, in the ScannerView's points
   points: Point[]; // 2D code: four corners, clockwise from the one nearest the top-left. Linear code: two ends.
 }
+
+interface Sequence {
+  index: number; // 0 for the first
+  total: number; // how many codes hold the content: 2 to 16
+  parity: number; // the content's parity, the same in each of its codes
+}
 ```
+
+`rawValue` is what most apps read: a link, a product number. `bytes` are for content that is no text, such as a key or
+compressed data, and for text in a character set the app decodes itself. Without a declared character set (ECI), a
+code's `rawValue` has a character for each byte, except a QR code's UTF-8 or Shift_JIS text, which reads as that text;
+`bytes` are what it holds either way. Codes are told apart by their format and `bytes`.
+
+A code with `gs1` holds GS1 application identifiers, each followed by its data, as GS1-128, GS1 QR codes and GS1 Data
+Matrix carry them. `(01)09501101530003 (10)AB12 (17)250101` reads as `"010950110153000310AB12\u001d17250101"`: a GS
+character (`\u001d`) ends a field of varying length that another follows. Read the fields with a GS1 library. EAN,
+UPC and ITF codes carry a GTIN but no identifiers: their `gs1` is false.
+
+A QR code with a `sequence` holds part of a content too large for one code (Structured Append). Join the `bytes` of the
+codes of one `total` and `parity`, in the order of their `index`.
 
 A 2D code's `points` are its four corners however it is turned, in perspective too, so joining them in order draws
 its outline. A linear code's `points` are the two ends of the line read across it, so its `boundingBox` has no
@@ -282,11 +307,16 @@ These are the current limits, not promises; later releases may read more.
 
 - Each frame reads at most one linear code (EAN, UPC, Code 128 and the like) and four 2D codes (QR, Aztec,
   Data Matrix, PDF417).
-- A code with the same format and text in view twice is reported once.
+- A code with the same format and bytes in view twice is reported once.
 - A code counts as new again after one second out of view.
 - A linear code is reported once two frames in a row read it, a 2D code at once: stripes that are no code (wood
   grain, fabric) now and then read as a short linear one for a frame.
 - Frames are analyzed at up to 1280 pixels on their longer side.
+- `bytes` come from what rxing tells. They are exact for QR codes, and for the other formats without a declared
+  character set. An Aztec or PDF417 code that declares one (rxing does not tell that it does) has, for UTF-8 text of
+  ISO-8859-1's characters only (`café`), a byte for each character rather than its UTF-8, and for another set
+  (Shift_JIS) its text's UTF-8.
+- An Aztec code's `gs1` is false: rxing does not tell whether it holds GS1 data.
 
 ## Recipes
 
@@ -318,7 +348,7 @@ await app.waitFor("https://nsh.dev");
 
 | Method | Args | |
 |---|---|---|
-| `show` | `[codes]` | What the camera sees from now on (`[]` for nothing). Running, unpaused views send `onScan` for codes they hadn't seen, if in their `formats`. A code is `{ rawValue }`, optionally with `format` (default `"qr_code"`), `boundingBox` and `points` in view points; without a place it sits in the middle of the part read. |
+| `show` | `[codes]` | What the camera sees from now on (`[]` for nothing). Running, unpaused views send `onScan` for codes they hadn't seen, if in their `formats`. A code is `{ rawValue }`, optionally with `format` (default `"qr_code"`), `bytes` (a `Uint8Array` or an array of numbers; default the UTF-8 of `rawValue`), `gs1` (default `false`), `sequence`, and `boundingBox` and `points` in view points; without a place it sits in the middle of the part read. |
 | `layout` | `[codes]` | Paused views rotated: `onPausedLayout` with these codes, as given. Fails if no paused view holds codes. |
 | `fail` | `[code, message?]` | Running cameras stop with `onError`. They restart when `active` turns true again or the app returns from the background. Fails if no camera runs. |
 | `access` | `[access]` | What `Scanner.access()` returns from now on (`"granted"` at first). A view starting while `"denied"` reports `EACCES`; while `"unavailable"`, `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, and `available()` is false; while `"undeclared"`, `ERR_PERMISSION_UNDECLARED`. |

@@ -345,7 +345,9 @@ fn device_of(arg: Option<&JsonValue>) -> Result<Device, String> {
 }
 
 /// The codes a test gives, as `onScan` gives them: a `rawValue`; a
-/// `format`, `"qr_code"` when left out; a `boundingBox` and `points` in the
+/// `format`, `"qr_code"` when left out; `bytes` as an array of numbers or
+/// a `Uint8Array`, the text's UTF-8 when left out; `gs1`, false when left out; a
+/// `sequence`, none when left out; a `boundingBox` and `points` in the
 /// view's points, the box around the points when only they are given.
 fn codes_of(arg: Option<&JsonValue>) -> Result<Vec<InView>, String> {
     let codes = arg
@@ -360,7 +362,11 @@ fn codes_of(arg: Option<&JsonValue>) -> Result<Vec<InView>, String> {
                 code.entry("format").or_insert_with(|| "qr_code".into());
             }
             let mut code = wire::code_of(&json).ok_or_else(|| {
-                format!("code {n} needs a rawValue, and a format the scanner reads: {json}")
+                format!(
+                    "code {n} needs a rawValue and a format the scanner reads; its bytes are \
+                     a Uint8Array or numbers 0 to 255, its gs1 a boolean, its sequence {{ index, total, parity }} \
+                     with index below total, total 16 at most, parity 255 at most: {json}"
+                )
             })?;
             let boxed = json.get("boundingBox").is_some();
             if !boxed && !code.points.is_empty() {
@@ -506,14 +512,14 @@ struct State {
     /// The codes read in the camera's last look, kept for a pause while it
     /// is stopped; `None` before its first.
     frame: Option<Vec<DetectedBarcode>>,
-    /// The codes in view told, by format and text.
-    seen: HashSet<(BarcodeFormat, String)>,
+    /// The codes in view told, by format and bytes.
+    seen: HashSet<(BarcodeFormat, Vec<u8>)>,
     /// What the pause told.
     held: Vec<DetectedBarcode>,
 }
 
-fn key(code: &DetectedBarcode) -> (BarcodeFormat, String) {
-    (code.format, code.raw_value.clone())
+fn key(code: &DetectedBarcode) -> (BarcodeFormat, Vec<u8>) {
+    (code.format, code.bytes.clone())
 }
 
 impl ViewCamera {

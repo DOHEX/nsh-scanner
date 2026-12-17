@@ -12,16 +12,29 @@ use serde_json::{Value, json};
 
 const CAMERA: &str = "nsh-scanner/camera";
 
-/// `codes` as the app hears them: each code's text at its box's center.
+/// `codes` as the app hears them: each code's text at its box's center;
+/// its bytes in hex when they are not its text's UTF-8, `gs1` for GS1 data
+/// and its place among the codes of one content.
 fn heard(codes: &[DetectedBarcode]) -> String {
     let at = |code: &DetectedBarcode| {
         let b = code.bounding_box;
-        format!(
-            "{}@{},{}",
-            code.raw_value,
-            b.x + b.width / 2.0,
-            b.y + b.height / 2.0
-        )
+        let mut told = code.raw_value.clone();
+        if code.bytes != code.raw_value.as_bytes() {
+            let hex: Vec<String> = code.bytes.iter().map(|b| format!("{b:02x}")).collect();
+            told.push_str(&format!("[{}]", hex.join(" ")));
+        }
+        if code.gs1 {
+            told.push_str(" gs1");
+        }
+        if let Some(sequence) = code.sequence {
+            told.push_str(&format!(
+                " {}/{} of {}",
+                sequence.index + 1,
+                sequence.total,
+                sequence.parity
+            ));
+        }
+        format!("{told}@{},{}", b.x + b.width / 2.0, b.y + b.height / 2.0)
     };
     codes.iter().map(at).collect::<Vec<_>>().join(" ")
 }
@@ -188,6 +201,38 @@ fn a_running_camera_tells_the_codes_it_reads_once() {
             "tapToFocus": true,
         }])
     );
+}
+
+/// A code the test shows has the bytes, GS1 data and place among the
+/// codes of one content it gives, its text's UTF-8 when it gives none; two
+/// codes of one text in other bytes are two codes.
+#[test]
+fn a_shown_code_holds_the_bytes_it_is_given() {
+    let mut app = start();
+    log_is(&mut app, "ready");
+    fake(
+        &mut app,
+        "show",
+        json!([[
+            { "rawValue": "x", "bytes": [0xff] },
+            { "rawValue": "x" },
+            { "rawValue": "0109501101530003", "gs1": true },
+            { "rawValue": "p", "sequence": { "index": 1, "total": 3, "parity": 90 } },
+        ]]),
+    )
+    .unwrap();
+    log_is(
+        &mut app,
+        "ready; scan x[ff]@200,400 x@200,400 0109501101530003 gs1@200,400 p 2/3 of 90@200,400",
+    );
+    for wrong in [
+        json!({ "rawValue": "x", "bytes": [256] }),
+        json!({ "rawValue": "x", "bytes": "ff" }),
+        json!({ "rawValue": "x", "sequence": { "index": 3, "total": 3, "parity": 0 } }),
+    ] {
+        let refused = fake(&mut app, "show", json!([[wrong]])).unwrap_err();
+        assert!(refused.contains("bytes"), "{refused}");
+    }
 }
 
 /// A pause holds what the camera saw last and tells its codes; what the

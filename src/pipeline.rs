@@ -673,9 +673,9 @@ impl Reader {
 #[derive(Default)]
 struct Seen {
     session: u64,
-    last: HashMap<(BarcodeFormat, String), Instant>,
+    last: HashMap<(BarcodeFormat, Vec<u8>), Instant>,
     /// The linear codes of the frame read before, not in view yet.
-    candidates: HashSet<(BarcodeFormat, String)>,
+    candidates: HashSet<(BarcodeFormat, Vec<u8>)>,
 }
 
 impl Seen {
@@ -699,7 +699,7 @@ impl Seen {
         codes
             .into_iter()
             .filter(|code| {
-                let key = (code.format, code.raw_value.clone());
+                let key = (code.format, code.bytes.clone());
                 if let Some(at) = self.last.get_mut(&key) {
                     *at = now;
                     return false;
@@ -725,6 +725,7 @@ mod tests {
     fn code(value: &str) -> DetectedBarcode {
         DetectedBarcode {
             raw_value: value.into(),
+            bytes: value.as_bytes().to_vec(),
             format: BarcodeFormat::QrCode,
             ..DetectedBarcode::default()
         }
@@ -754,6 +755,21 @@ mod tests {
         let ean = linear("a");
         assert!(seen.fresh(0, vec![ean.clone()], at(2700)).is_empty());
         assert_eq!(values(&seen.fresh(0, vec![ean], at(2733))), ["a"]);
+    }
+
+    /// Codes are told apart by their bytes: two binary codes read as one
+    /// text are two codes.
+    #[test]
+    fn codes_of_one_text_in_other_bytes_are_two_codes() {
+        let mut seen = Seen::default();
+        let now = Instant::now();
+        let binary = |byte: u8| DetectedBarcode {
+            bytes: vec![byte],
+            ..code("?")
+        };
+        let told = seen.fresh(0, vec![binary(0x80), binary(0x81)], now);
+        assert_eq!(told.len(), 2);
+        assert!(seen.fresh(0, vec![binary(0x80)], now).is_empty());
     }
 
     fn linear(value: &str) -> DetectedBarcode {
