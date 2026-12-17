@@ -7,6 +7,8 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
 ### Changed
 
 - Needs NSH 0.10: `nsh-core`, `nsh-platform-android` and `nsh-platform-ios`
