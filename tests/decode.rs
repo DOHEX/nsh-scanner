@@ -408,9 +408,8 @@ const BINARY: [u8; 16] = [
 /// GS ends it, and (17) an expiry date.
 const GS1: &str = "010950110153000310AB12\u{1d}17250101";
 
-/// A code made in `tests/fixtures/generated` with libzint 2.15 (Python's
-/// `zint-bindings` 1.2.2), as `zint --scale=6` makes it (`--scale=3` for
-/// PDF417 and Code 128): what it holds, and how it was made.
+/// A code in `tests/fixtures/generated`, made with libzint by
+/// `contents.py` there (which says how to run it), and what it holds.
 struct Content {
     name: &'static str,
     format: BarcodeFormat,
@@ -443,14 +442,14 @@ fn contents() -> Vec<Content> {
     ];
     let mixed = "ORDER 1234567890123456 ü€";
     vec![
-        // `--binary`: bytes in byte mode, no ECI.
+        // Bytes in byte mode, no ECI.
         content(
             "qr_code_binary",
             BarcodeFormat::QrCode,
             &latin1(&BINARY),
             &BINARY,
         ),
-        // `--binary` of UTF-8: zint picks alphanumeric, numeric and byte
+        // UTF-8, which zint puts in alphanumeric, numeric and byte
         // segments.
         content(
             "qr_code_mixed",
@@ -458,26 +457,26 @@ fn contents() -> Vec<Content> {
             mixed,
             mixed.as_bytes(),
         ),
-        // `--binary` of Shift_JIS, in Kanji mode.
+        // Shift_JIS, in Kanji mode.
         content(
             "qr_code_shift_jis",
             BarcodeFormat::QrCode,
             "こんにちは世界",
             &shift_jis,
         ),
-        // `--eci=26`: UTF-8, declared.
+        // UTF-8, declared (ECI 26).
         content(
             "qr_code_utf8_eci",
             BarcodeFormat::QrCode,
             "你好 ✓",
             "你好 ✓".as_bytes(),
         ),
-        // `--gs1`, FNC1 first.
+        // GS1, FNC1 first.
         Content {
             gs1: true,
             ..content("qr_code_gs1", BarcodeFormat::QrCode, GS1, GS1.as_bytes())
         },
-        // `--structapp=2,3,90`: the second of three, parity 90.
+        // Structured Append: the second of three, parity 90.
         Content {
             sequence: Some(Sequence::new(1, 3, 90)),
             ..content(
@@ -514,12 +513,12 @@ fn contents() -> Vec<Content> {
             &latin1(&BINARY),
             &BINARY,
         ),
-        // `--barcode=gs1_128`.
+        // GS1-128.
         Content {
             gs1: true,
             ..content("code_128_gs1", BarcodeFormat::Code128, GS1, GS1.as_bytes())
         },
-        // `qrencode`: text in byte mode, as most codes are.
+        // `GENERATED`'s, by `qrencode`: text in byte mode, as most codes are.
         content(
             "qr_code",
             BarcodeFormat::QrCode,
