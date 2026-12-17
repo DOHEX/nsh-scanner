@@ -7,6 +7,12 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+### Changed
+
+- Needs NSH 0.10: `nsh-core`, `nsh-platform-android` and `nsh-platform-ios`
+  0.10. An app on NSH 0.9 stays on nsh-scanner 0.1. Nothing else changes for
+  an app: the props, events, error codes and permissions are the same.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed

@@ -123,19 +123,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         id: rust
       - uses: Swatinem/rust-cache@v2
-      - uses: native-shell/setup-nsh@v1
-        id: nsh
-        with:
-          version: "0.9"
+      # The nsh CLI mise.toml names.
+      - uses: jdx/mise-action@v5
       # nsh builds the crate, its type descriptions and the headless runner
       # in the app's own target directory, which rust-cache does not see:
       # without it `nsh test` builds for about 13 minutes. A new compiler
-      # or nsh starts it afresh; a changed lockfile starts from the last.
+      # or nsh (mise.toml) starts it afresh; a changed lockfile starts from
+      # the last.
       - uses: actions/cache@v6
         with:
           path: examples/scan-demo/target
-          key: demo-target-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ steps.nsh.outputs.cachekey }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
-          restore-keys: demo-target-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ steps.nsh.outputs.cachekey }}-
+          key: demo-target-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
+          restore-keys: demo-target-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('mise.toml') }}-
       - run: nsh check
       - run: nsh build
       - run: nsh test

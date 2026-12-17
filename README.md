@@ -364,6 +364,7 @@ same on every platform and with any features, so it covers Android and iOS too.
 
 | nsh-scanner | NSH (`nsh-core`) | Rust |
 |---|---|---|
+| 0.2 | 0.10 | 1.97 (`nsh-core`'s) |
 | 0.1 | 0.9 | 1.97 (`nsh-core`'s) |
 
 Changes are in the [changelog](https://github.com/DOHEX/nsh-scanner/blob/main/CHANGELOG.md).
@@ -379,7 +380,7 @@ android/build.sh --check     # the committed AAR matches android/java and androi
 cargo clippy --target aarch64-apple-ios -- -D warnings   # on a Mac with Xcode
 ```
 
-In `examples/scan-demo`: `nsh check`, `nsh build`, `nsh test`.
+In `examples/scan-demo`: `nsh check`, `nsh build`, `nsh test`, with the `nsh` CLI that `mise.toml` pins (`mise install`).
 
 To try the iOS camera on a device without a Mac, run the "iOS demo package" workflow from the Actions tab: its
 artifact is the demo as an unsigned `.ipa`, which a sideloading tool (Sideloadly, AltStore) signs with your Apple ID and
