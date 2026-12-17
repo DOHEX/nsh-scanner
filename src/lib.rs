@@ -30,7 +30,7 @@ mod ios;
 use nsh_core::prelude::*;
 
 pub use crate::{
-    decode::{DecodeError, Decoder, DecoderOptions, DetectedBarcode, Effort},
+    decode::{DecodeError, Decoder, DecoderOptions, DetectedBarcode, Effort, Sequence},
     facing::CameraFacing,
     format::BarcodeFormat,
     geometry::{Point, Rect, Region},

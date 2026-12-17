@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use image::{GrayImage, imageops};
 use nsh_scanner::{
     BarcodeFormat, Decoder, DecoderOptions, DetectedBarcode, Effort, ImageError, LumaImage, Point,
-    Region, Rotation,
+    Region, Rotation, Sequence,
 };
 
 /// A photo of a code and the text it holds.
@@ -96,8 +96,10 @@ fn read_at_least(sets: &[(&str, BarcodeFormat, Effort, usize)]) {
 #[test]
 fn photos_of_qr_codes_read_as_their_text() {
     read_at_least(&[
-        ("qrcode-4", BarcodeFormat::QrCode, Effort::Thorough, 37),
-        ("qrcode-4", BarcodeFormat::QrCode, Effort::Fast, 37),
+        // 09.png reads with rxing's older QR reader only, which the decoder
+        // does not use (ADR 0014).
+        ("qrcode-4", BarcodeFormat::QrCode, Effort::Thorough, 36),
+        ("qrcode-4", BarcodeFormat::QrCode, Effort::Fast, 36),
         ("qrcode-5", BarcodeFormat::QrCode, Effort::Thorough, 19),
         ("qrcode-5", BarcodeFormat::QrCode, Effort::Fast, 19),
     ]);
@@ -392,6 +394,184 @@ fn a_2d_codes_points_are_its_corners_clockwise_from_the_top_left() {
                 }
             }
         }
+    }
+}
+
+/// The bytes of the binary codes in `tests/fixtures/generated`: a DER
+/// header, a NUL, bytes over 127, a GS and a DEL, which no character set
+/// reads as text.
+const BINARY: [u8; 16] = [
+    0x00, 0xff, 0x80, 0x30, 0x82, 0x01, 0x0a, 0x02, 0x82, 0x01, 0x01, 0x00, 0xc3, 0x28, 0x1d, 0x7f,
+];
+
+/// The GS1 codes' text: (01) a GTIN, (10) a batch, of varying length, so a
+/// GS ends it, and (17) an expiry date.
+const GS1: &str = "010950110153000310AB12\u{1d}17250101";
+
+/// A code in `tests/fixtures/generated`, made with libzint by
+/// `contents.py` there (which says how to run it), and what it holds.
+struct Content {
+    name: &'static str,
+    format: BarcodeFormat,
+    text: String,
+    bytes: Vec<u8>,
+    gs1: bool,
+    sequence: Option<Sequence>,
+}
+
+fn content(name: &'static str, format: BarcodeFormat, text: &str, bytes: &[u8]) -> Content {
+    Content {
+        name,
+        format,
+        text: text.to_owned(),
+        bytes: bytes.to_vec(),
+        gs1: false,
+        sequence: None,
+    }
+}
+
+/// Each byte of `bytes` as the character of its number, as rxing reads
+/// bytes without a character set.
+fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
+fn contents() -> Vec<Content> {
+    let shift_jis = [
+        0x82, 0xb1, 0x82, 0xf1, 0x82, 0xc9, 0x82, 0xbf, 0x82, 0xcd, 0x90, 0xa2, 0x8a, 0x45,
+    ];
+    let mixed = "ORDER 1234567890123456 ü€";
+    vec![
+        // Bytes in byte mode, no ECI.
+        content(
+            "qr_code_binary",
+            BarcodeFormat::QrCode,
+            &latin1(&BINARY),
+            &BINARY,
+        ),
+        // UTF-8, which zint puts in alphanumeric, numeric and byte
+        // segments.
+        content(
+            "qr_code_mixed",
+            BarcodeFormat::QrCode,
+            mixed,
+            mixed.as_bytes(),
+        ),
+        // Shift_JIS, in Kanji mode.
+        content(
+            "qr_code_shift_jis",
+            BarcodeFormat::QrCode,
+            "こんにちは世界",
+            &shift_jis,
+        ),
+        // UTF-8, declared (ECI 26).
+        content(
+            "qr_code_utf8_eci",
+            BarcodeFormat::QrCode,
+            "你好 ✓",
+            "你好 ✓".as_bytes(),
+        ),
+        // GS1, FNC1 first.
+        Content {
+            gs1: true,
+            ..content("qr_code_gs1", BarcodeFormat::QrCode, GS1, GS1.as_bytes())
+        },
+        // Structured Append: the second of three, parity 90.
+        Content {
+            sequence: Some(Sequence::new(1, 3, 90)),
+            ..content(
+                "qr_code_part_2_of_3",
+                BarcodeFormat::QrCode,
+                "part two",
+                b"part two",
+            )
+        },
+        content(
+            "data_matrix_binary",
+            BarcodeFormat::DataMatrix,
+            &latin1(&BINARY),
+            &BINARY,
+        ),
+        Content {
+            gs1: true,
+            ..content(
+                "data_matrix_gs1",
+                BarcodeFormat::DataMatrix,
+                GS1,
+                GS1.as_bytes(),
+            )
+        },
+        content(
+            "aztec_binary",
+            BarcodeFormat::Aztec,
+            &latin1(&BINARY),
+            &BINARY,
+        ),
+        content(
+            "pdf417_binary",
+            BarcodeFormat::Pdf417,
+            &latin1(&BINARY),
+            &BINARY,
+        ),
+        // GS1-128.
+        Content {
+            gs1: true,
+            ..content("code_128_gs1", BarcodeFormat::Code128, GS1, GS1.as_bytes())
+        },
+        // `GENERATED`'s, by `qrencode`: text in byte mode, as most codes are.
+        content(
+            "qr_code",
+            BarcodeFormat::QrCode,
+            GENERATED[0].2,
+            GENERATED[0].2.as_bytes(),
+        ),
+    ]
+}
+
+/// Each code reads as the bytes it holds, binary or text in any
+/// character set, with its GS1 fields apart and its place among the codes
+/// of one content, quickly read or thoroughly.
+#[test]
+fn a_code_reads_as_the_bytes_it_holds() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
+    for wanted in contents() {
+        // The formats of the features this build has.
+        if !wanted.format.is_enabled() {
+            continue;
+        }
+        let code = image::open(dir.join(format!("{}.png", wanted.name)))
+            .unwrap()
+            .to_luma8();
+        for effort in [Effort::Fast, Effort::Thorough] {
+            let case = format!("{} {effort:?}", wanted.name);
+            let codes = decode(
+                &mut decoder(&[wanted.format], effort, Region::WHOLE),
+                &off_center(&code),
+            );
+            assert_eq!(codes.len(), 1, "{case}: {codes:?}");
+            let read = &codes[0];
+            assert_eq!(read.format, wanted.format, "{case}");
+            assert_eq!(read.raw_value, wanted.text, "{case}");
+            assert_eq!(read.bytes, wanted.bytes, "{case}");
+            assert_eq!(read.gs1, wanted.gs1, "{case}");
+            assert_eq!(read.sequence, wanted.sequence, "{case}");
+        }
+    }
+}
+
+/// The one ZXing photo only rxing's older QR reader reads does not read:
+/// the decoder leaves that reader out (ADR 0014). Once rxing's QR reader
+/// ported from zxing-cpp reads it, raise qrcode-4's least to 37 and drop
+/// this test.
+#[test]
+fn a_qr_code_only_rxings_older_reader_reads_is_not_read() {
+    let photo = photo("qrcode-4", "09.png");
+    for effort in [Effort::Fast, Effort::Thorough] {
+        let codes = decode(
+            &mut decoder(&[BarcodeFormat::QrCode], effort, Region::WHOLE),
+            &photo.pixels,
+        );
+        assert!(codes.is_empty(), "{effort:?}: {codes:?}");
     }
 }
 

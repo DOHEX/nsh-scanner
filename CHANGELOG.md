@@ -7,6 +7,39 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+### Added
+
+- Each code's `bytes` (a `Uint8Array`; `Vec<u8>` in Rust), as they were
+  encoded: binary content (a key, compressed data) and text in any character
+  set, which `rawValue` alone does not tell. Exact for QR codes, and for the
+  other formats without a declared character set (README, Limits).
+- Each code's `gs1`: whether it holds GS1 data (GS1-128, GS1 QR codes, GS1
+  Data Matrix).
+- Each QR code's `sequence` (`Sequence` in Rust): its place among the codes of
+  one content (Structured Append), so their `bytes` can be joined.
+- The fake camera's `show` takes `bytes` (a `Uint8Array` or an array of
+  numbers; the UTF-8 of `rawValue` when left out), `gs1` and `sequence`.
+
+### Changed
+
+- Codes are told apart by their format and `bytes`, not their text: two binary
+  codes that read as one text are two codes.
+- TS that builds a `DetectedBarcode` itself, such as an app's tests, gives its
+  `bytes` and `gs1` too.
+- The 2D formats are tried in the same order on every frame: QR codes, Data
+  Matrix, Aztec, PDF417.
+- QR codes are read by rxing's reader ported from zxing-cpp alone, no longer
+  by its older one after it, whose results do not tell a code's bytes. Frames
+  without a code read faster (a frame of noise in about half the time); of
+  ZXing's 56 test photos of QR codes that read before, one no longer does.
+
+### Fixed
+
+- A GS1-128 code's fields stay apart: the FNC1 that ends a field of varying
+  length reads as a GS character (`\u001d`), as in GS1 QR codes and Data
+  Matrix, rather than being left out, which ran a batch number into the date
+  after it.
+
 ## [0.2.0] - 2026-12-17
 
 ### Changed
