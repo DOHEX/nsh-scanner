@@ -20,6 +20,7 @@ headless `nsh test` uses a fake camera. The [README](README.md) documents the AP
 - `android/java/`: the camera's Java classes; `android/AndroidManifest.xml`: the camera features the app's manifest
   gets; `android/nsh-scanner.aar` is their committed build (ADR 0007, 0013).
 - `tests/`, `tests/fixtures/`: integration tests and images. `examples/scan-demo/`: a complete TSX app.
+- `bench/`: how many codes the decoder reads in photo sets, beside zxing-cpp (ADR 0015); its own crate, outside CI.
 
 ## Commands
 

@@ -1,0 +1,21 @@
+[package]
+name = "nsh-scanner-bench"
+description = "How many codes nsh-scanner's decoder reads in sets of photos, format by format, beside zxing-cpp's."
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Not part of the crate nsh-scanner publishes, nor of its CI: the
+# comparison needs zxing-cpp, whose `bundled` build needs CMake and a C++
+# compiler (ADR 0015). Without the `zxing-cpp` feature it builds with Cargo
+# alone and measures nsh-scanner only.
+
+[dependencies]
+nsh-scanner = { path = "..", features = ["qr", "linear", "2d"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+toml = "0.9"
+zxing-cpp = { version = "0.5.6", features = ["bundled"], optional = true }
+
+[features]
+zxing-cpp = ["dep:zxing-cpp"]
