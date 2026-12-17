@@ -15,6 +15,7 @@ on:
     paths:
       - src/ios.rs
       - src/orientation.rs
+      - mise.toml
       - .github/workflows/ios-ipa.yml
 
 permissions:
@@ -38,9 +39,8 @@ jobs:
         with:
           targets: aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
-      - uses: native-shell/setup-nsh@v1
-        with:
-          version: "0.10"
+      # The nsh CLI mise.toml names.
+      - uses: jdx/mise-action@v5
       - run: nsh component add ios
       # Without --sign and --profile nsh writes an unsigned .app.
       - run: nsh package --target ios --id "$BUNDLE_ID" -o out
