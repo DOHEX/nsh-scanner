@@ -48,3 +48,5 @@ cargo test --locked --all-features
   the release headings are set by release-plz (`docs/releasing.md`).
 - Public enums and events are `#[non_exhaustive]`; error codes are API and stay stable.
 - Commit messages use Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`).
+- So do PR titles, which become the squash commit on `main`: CI checks them with `cog verify` (`cog.toml`), and
+  `lefthook.yml`'s pre-commit hook runs `cargo fmt --check` (`lefthook install` once).

@@ -1,0 +1,5 @@
+# cocogitto (https://docs.cocogitto.io), only to check messages: CI runs
+# `cog verify` on each PR's title, which becomes the squash commit on main.
+# Versions, tags and the changelog are release-plz's (release-plz.toml,
+# docs/releasing.md), so nothing here bumps or writes a changelog.
+tag_prefix = "v"

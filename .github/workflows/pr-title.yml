@@ -1,0 +1,30 @@
+# The PR title becomes the squash commit's message on main, which release-plz
+# reads for the next version (docs/releasing.md), so it must follow
+# Conventional Commits. Runs again when the title is edited.
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  conventional-commits:
+    name: Conventional Commits
+    runs-on: ubuntu-latest
+    steps:
+      # cog reads cog.toml.
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Only cocogitto, at the version mise.toml names.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: cocogitto
+      # The title is passed in the environment, never written into the
+      # script, so a title cannot run as shell.
+      - run: cog verify "$PR_TITLE"
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
