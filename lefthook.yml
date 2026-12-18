@@ -1,0 +1,8 @@
+# lefthook (https://lefthook.dev): `mise install`, then `lefthook install`
+# once, to run these before each commit. Commit messages are not checked
+# here: the PR title is (cog.toml), and it is what lands on main.
+pre-commit:
+  commands:
+    fmt:
+      glob: "*.rs"
+      run: cargo fmt --check
