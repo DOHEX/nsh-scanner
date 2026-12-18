@@ -106,5 +106,5 @@ if grep -q '^OK (' "$out/result" && grep -q '^INSTRUMENTATION_CODE: -1$' "$out/r
     exit 0
 fi
 echo "--- logcat" >&2
-"$adb" logcat -d -v brief nsh-scanner:V nsh-scanner-test:V AndroidRuntime:E CameraDevice-JV:V CameraService:V '*:S' >&2 || true
+"$adb" logcat -d -v brief nsh-scanner:V nsh-scanner-test:V AndroidRuntime:E CameraDevice-JV:V CameraService:V ActivityTaskManager:I '*:S' >&2 || true
 fail "the camera's tests failed"
