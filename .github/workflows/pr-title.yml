@@ -23,8 +23,11 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           install_args: cocogitto
-      # The title is passed in the environment, never written into the
-      # script, so a title cannot run as shell.
-      - run: cog verify "$PR_TITLE"
+      # cog verify reads git's user.name, which the runner does not set
+      # (it panics without one). The title is passed in the environment,
+      # never written into the script, so a title cannot run as shell.
+      - run: |
+          git config --global user.name "github-actions[bot]"
+          cog verify "$PR_TITLE"
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
