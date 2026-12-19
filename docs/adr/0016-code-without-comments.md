@@ -18,6 +18,8 @@ Two kinds stay, because they belong beside what they describe:
 `tests/`, `examples/`, `bench/src/` and `android/`, and fails on any comment line not in `tests/comments.ratchet`.
 The ratchet lists the lines grandfathered, by file and text. A line removed from the code fails the test too, until
 `COMMENT_RATCHET=prune cargo test --locked --test comments` takes it out of the ratchet, so the ratchet only shrinks.
+`lefthook.yml`'s pre-commit hook runs the same test when a file it reads is staged, so a new comment or a ratchet left
+unpruned stops the commit rather than CI.
 Adding a line to it by hand is the only way to keep a new comment, and it shows in review. `COMMENT_RATCHET=list` (with
 `-- --nocapture`) prints every comment the test counts, with its line. The repository's `/delete-comment` skill repeats
 the audit: it sorts each comment as a tautology, stale, an excuse or a decision record, and deletes it, files an issue

@@ -53,4 +53,4 @@ cargo test --locked --all-features
 - Public enums and events are `#[non_exhaustive]`; error codes are API and stay stable.
 - Commit messages use Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`).
 - So do PR titles, which become the squash commit on `main`: CI checks them with `cog verify` (`cog.toml`), and
-  `lefthook.yml`'s pre-commit hook runs `cargo fmt --check` (`lefthook install` once).
+  `lefthook.yml`'s pre-commit hook runs `cargo fmt --check` and the comment ratchet (`lefthook install` once).
