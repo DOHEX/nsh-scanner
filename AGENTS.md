@@ -8,7 +8,8 @@ headless `nsh test` uses a fake camera. The [README](README.md) documents the AP
 ## Before changing code
 
 - Read the `nsh` skill (`.agents/skills/nsh`) for NSH's conventions; for UI work in the demo, also
-  `nsh-design-guides`. The skills are pinned in `skills-lock.json` and are not edited here.
+  `nsh-design-guides`. Those two are pinned in `skills-lock.json` and are not edited here; `delete-comment` is this
+  repository's own.
 - Check `docs/adr/` before changing or "fixing" a design choice. Many limits are deliberate (e.g. ADR 0004: TSX
   sets only what the product decides). A changed decision gets a new ADR.
 
@@ -44,6 +45,9 @@ cargo test --locked --all-features
 
 ## Conventions
 
+- The code has no comments (ADR 0016): names and tests say what it does, an ADR says why, an issue holds a
+  shortcut. Doc comments on `pub` items in `src/` and `// SAFETY:` notes stay. `cargo test` fails on a comment not in
+  `tests/comments.ratchet`; after deleting one, run `COMMENT_RATCHET=prune cargo test --locked --test comments`.
 - Update the README, crate docs and `CHANGELOG.md` (`[Unreleased]`) with any user-visible change. The version and
   the release headings are set by release-plz (`docs/releasing.md`).
 - Public enums and events are `#[non_exhaustive]`; error codes are API and stay stable.
