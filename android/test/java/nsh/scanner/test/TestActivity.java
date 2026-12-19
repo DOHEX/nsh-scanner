@@ -6,9 +6,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.view.WindowManager;
 
-/** Where a test shows the camera's view: in front, over the lock screen, the screen on. */
 public final class TestActivity extends Activity {
-    /** The one created last, until it is destroyed. */
     static volatile TestActivity current;
 
     @Override

@@ -1,7 +1,3 @@
-//! The decoder on photos of real codes (ZXing's black-box images, taken
-//! with phones): what it reads, in each rotation a camera stores frames
-//! in, within a region, and from rows with padding.
-
 use std::path::{Path, PathBuf};
 
 use image::{GrayImage, imageops};
@@ -10,7 +6,6 @@ use nsh_scanner::{
     Region, Rotation, Sequence,
 };
 
-/// A photo of a code and the text it holds.
 struct Photo {
     name: String,
     pixels: GrayImage,
@@ -23,7 +18,6 @@ fn fixtures(set: &str) -> PathBuf {
         .join(set)
 }
 
-/// Every photo of `set`, by name.
 fn photos(set: &str) -> Vec<Photo> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(fixtures(set))
         .unwrap()
@@ -41,7 +35,6 @@ fn photos(set: &str) -> Vec<Photo> {
         .collect()
 }
 
-/// The photo `name` of `set`.
 fn photo(set: &str, name: &str) -> Photo {
     photos(set).into_iter().find(|p| p.name == name).unwrap()
 }
@@ -54,14 +47,11 @@ fn decoder(formats: &[BarcodeFormat], effort: Effort, region: Region) -> Decoder
     Decoder::new(options)
 }
 
-/// What `decoder` reads in `pixels`, stored upright.
 fn decode(decoder: &mut Decoder, pixels: &GrayImage) -> Vec<DetectedBarcode> {
     let image = LumaImage::new(pixels.as_raw(), pixels.width(), pixels.height()).unwrap();
     decoder.decode(&image)
 }
 
-/// How many photos of `set` read as their text; fails on any read as
-/// another text or format.
 fn reads(set: &str, format: BarcodeFormat, effort: Effort) -> usize {
     let mut decoder = decoder(&[format], effort, Region::WHOLE);
     let photos = photos(set);
@@ -77,7 +67,6 @@ fn reads(set: &str, format: BarcodeFormat, effort: Effort) -> usize {
     read
 }
 
-/// Fails unless each set reads at least its count of photos.
 fn read_at_least(sets: &[(&str, BarcodeFormat, Effort, usize)]) {
     let short: Vec<String> = sets
         .iter()
@@ -89,15 +78,9 @@ fn read_at_least(sets: &[(&str, BarcodeFormat, Effort, usize)]) {
     assert!(short.is_empty(), "{short:?}");
 }
 
-// The least each set reads: what the decoder reads today, so that a change
-// reading fewer fails. ZXing's own decoder reads, upright and trying harder:
-// qrcode-4 36 of 48, qrcode-5 19 of 19, ean13-3 55 of 55, code128-1 7 of 7.
-
 #[test]
 fn photos_of_qr_codes_read_as_their_text() {
     read_at_least(&[
-        // 09.png reads with rxing's older QR reader only, which the decoder
-        // does not use (ADR 0014).
         ("qrcode-4", BarcodeFormat::QrCode, Effort::Thorough, 36),
         ("qrcode-4", BarcodeFormat::QrCode, Effort::Fast, 36),
         ("qrcode-5", BarcodeFormat::QrCode, Effort::Thorough, 19),
@@ -116,11 +99,9 @@ fn photos_of_linear_codes_read_as_their_text() {
     ]);
 }
 
-/// `upright` as a camera stores it when `rotation` stands it upright.
 fn stored(upright: &GrayImage, rotation: Rotation) -> GrayImage {
     match rotation {
         Rotation::Upright => upright.clone(),
-        // Turned a quarter counterclockwise: a quarter clockwise stands it.
         Rotation::Clockwise90 => imageops::rotate270(upright),
         Rotation::Clockwise180 => imageops::rotate180(upright),
         Rotation::Clockwise270 => imageops::rotate90(upright),
@@ -128,7 +109,6 @@ fn stored(upright: &GrayImage, rotation: Rotation) -> GrayImage {
     }
 }
 
-/// What `decoder` reads in `upright` stored as `rotation` says.
 fn decode_stored(
     decoder: &mut Decoder,
     upright: &GrayImage,
@@ -155,7 +135,6 @@ fn a_frame_stored_in_any_rotation_reads_as_the_upright_image() {
     let upright = decode(&mut decoder, &photo.pixels);
     assert_eq!(upright.len(), 1);
     assert_eq!(upright[0].raw_value, photo.text);
-    // The corners of the code, in the upright photo.
     assert_eq!(upright[0].points.len(), 4, "{:?}", upright[0].points);
     for rotation in ROTATIONS {
         assert_eq!(
@@ -174,9 +153,7 @@ fn a_linear_code_reads_quickly_only_once_the_frame_is_upright() {
     let upright = decode(&mut decoder, &photo.pixels);
     assert_eq!(upright.len(), 1);
     assert_eq!(upright[0].raw_value, photo.text);
-    // The ends of the line read across the bars.
     assert_eq!(upright[0].points.len(), 2, "{:?}", upright[0].points);
-    // As the back camera stores it, the bars lie across the frame's rows.
     let sensor = stored(&photo.pixels, Rotation::Clockwise90);
     assert!(decode(&mut decoder, &sensor).is_empty());
     assert_eq!(
@@ -194,7 +171,6 @@ fn a_region_reads_only_its_pixels_and_places_codes_in_the_whole_image() {
         &photo.pixels,
     );
     assert_eq!(alone.len(), 1);
-    // The photo at (480, 240) of a gray frame four times as wide and high.
     let mut frame = GrayImage::from_pixel(960, 960, image::Luma([128]));
     imageops::replace(&mut frame, &photo.pixels, 480, 240);
 
@@ -231,7 +207,6 @@ fn rows_with_padding_read_as_packed_rows() {
     let (width, height) = (photo.pixels.width(), photo.pixels.height());
     let (w, h) = (width as usize, height as usize);
     let stride = w + 16;
-    // Padding of white after each row; the last row ends at its last pixel.
     let mut padded = vec![255u8; stride * (h - 1) + w];
     for (y, row) in photo.pixels.as_raw().chunks(w).enumerate() {
         padded[y * stride..y * stride + w].copy_from_slice(row);
@@ -249,7 +224,6 @@ fn rows_with_padding_read_as_packed_rows() {
     }
 }
 
-/// Photos `a` and `b` side by side on a gray frame.
 fn side_by_side(a: &GrayImage, b: &GrayImage) -> GrayImage {
     let mut frame = GrayImage::from_pixel(
         a.width() + b.width() + 120,
@@ -261,7 +235,6 @@ fn side_by_side(a: &GrayImage, b: &GrayImage) -> GrayImage {
     frame
 }
 
-/// The texts read, sorted.
 fn texts(codes: &[DetectedBarcode]) -> Vec<&str> {
     let mut texts: Vec<&str> = codes.iter().map(|c| c.raw_value.as_str()).collect();
     texts.sort();
@@ -295,7 +268,6 @@ fn a_frame_with_two_qr_codes_reads_both() {
     let mut wanted = vec![a.text.as_str(), b.text.as_str()];
     wanted.sort();
     assert_eq!(texts(&codes), wanted);
-    // Each in its own place: the second photo starts 320 pixels right.
     let lefts: Vec<f32> = codes.iter().map(|c| c.bounding_box.x).collect();
     assert!(
         lefts.iter().any(|&x| x < 280.0) && lefts.iter().any(|&x| x >= 320.0),
@@ -303,8 +275,6 @@ fn a_frame_with_two_qr_codes_reads_both() {
     );
 }
 
-/// Codes made in `tests/fixtures/generated` by `qrencode -s 6 -m 4` and
-/// `zint --scale=6` (`--scale=3` for PDF417), and their texts.
 const GENERATED: [(BarcodeFormat, &str, &str); 4] = [
     (
         BarcodeFormat::QrCode,
@@ -320,15 +290,12 @@ const GENERATED: [(BarcodeFormat, &str, &str); 4] = [
     (BarcodeFormat::Pdf417, "pdf417", "nsh-scanner pdf417"),
 ];
 
-/// `code` on white, nearer the top-left than the bottom-right, so a point
-/// turned the wrong way lands elsewhere.
 fn off_center(code: &GrayImage) -> GrayImage {
     let mut image = GrayImage::from_pixel(code.width() + 160, code.height() + 88, [255].into());
     imageops::overlay(&mut image, code, 40, 16);
     image
 }
 
-/// The corners of the dark pixels of `image`, clockwise from the top-left.
 fn dark_corners(image: &GrayImage) -> [Point; 4] {
     let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
     for (x, y, pixel) in image.enumerate_pixels() {
@@ -348,14 +315,10 @@ fn dark_corners(image: &GrayImage) -> [Point; 4] {
     ]
 }
 
-/// A 2D code's points are its four corners, clockwise from the top-left,
-/// whichever way it is turned or mirrored, quickly read or thoroughly; an
-/// app joining them in order draws its outline.
 #[test]
 fn a_2d_codes_points_are_its_corners_clockwise_from_the_top_left() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
     for (format, name, text) in GENERATED {
-        // Aztec, Data Matrix and PDF417 only with the `2d` feature.
         if !format.is_enabled() {
             continue;
         }
@@ -364,7 +327,6 @@ fn a_2d_codes_points_are_its_corners_clockwise_from_the_top_left() {
             .to_luma8();
         let plain = off_center(&code);
         let mirrored = imageops::flip_horizontal(&plain);
-        // rxing reads no mirrored PDF417 code.
         let sides = if format == BarcodeFormat::Pdf417 {
             &[(&plain, "plain")][..]
         } else {
@@ -397,19 +359,12 @@ fn a_2d_codes_points_are_its_corners_clockwise_from_the_top_left() {
     }
 }
 
-/// The bytes of the binary codes in `tests/fixtures/generated`: a DER
-/// header, a NUL, bytes over 127, a GS and a DEL, which no character set
-/// reads as text.
 const BINARY: [u8; 16] = [
     0x00, 0xff, 0x80, 0x30, 0x82, 0x01, 0x0a, 0x02, 0x82, 0x01, 0x01, 0x00, 0xc3, 0x28, 0x1d, 0x7f,
 ];
 
-/// The GS1 codes' text: (01) a GTIN, (10) a batch, of varying length, so a
-/// GS ends it, and (17) an expiry date.
 const GS1: &str = "010950110153000310AB12\u{1d}17250101";
 
-/// A code in `tests/fixtures/generated`, made with libzint by
-/// `contents.py` there (which says how to run it), and what it holds.
 struct Content {
     name: &'static str,
     format: BarcodeFormat,
@@ -430,8 +385,6 @@ fn content(name: &'static str, format: BarcodeFormat, text: &str, bytes: &[u8]) 
     }
 }
 
-/// Each byte of `bytes` as the character of its number, as rxing reads
-/// bytes without a character set.
 fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
@@ -442,41 +395,34 @@ fn contents() -> Vec<Content> {
     ];
     let mixed = "ORDER 1234567890123456 ü€";
     vec![
-        // Bytes in byte mode, no ECI.
         content(
             "qr_code_binary",
             BarcodeFormat::QrCode,
             &latin1(&BINARY),
             &BINARY,
         ),
-        // UTF-8, which zint puts in alphanumeric, numeric and byte
-        // segments.
         content(
             "qr_code_mixed",
             BarcodeFormat::QrCode,
             mixed,
             mixed.as_bytes(),
         ),
-        // Shift_JIS, in Kanji mode.
         content(
             "qr_code_shift_jis",
             BarcodeFormat::QrCode,
             "こんにちは世界",
             &shift_jis,
         ),
-        // UTF-8, declared (ECI 26).
         content(
             "qr_code_utf8_eci",
             BarcodeFormat::QrCode,
             "你好 ✓",
             "你好 ✓".as_bytes(),
         ),
-        // GS1, FNC1 first.
         Content {
             gs1: true,
             ..content("qr_code_gs1", BarcodeFormat::QrCode, GS1, GS1.as_bytes())
         },
-        // Structured Append: the second of three, parity 90.
         Content {
             sequence: Some(Sequence::new(1, 3, 90)),
             ..content(
@@ -513,12 +459,10 @@ fn contents() -> Vec<Content> {
             &latin1(&BINARY),
             &BINARY,
         ),
-        // GS1-128.
         Content {
             gs1: true,
             ..content("code_128_gs1", BarcodeFormat::Code128, GS1, GS1.as_bytes())
         },
-        // `GENERATED`'s, by `qrencode`: text in byte mode, as most codes are.
         content(
             "qr_code",
             BarcodeFormat::QrCode,
@@ -528,14 +472,10 @@ fn contents() -> Vec<Content> {
     ]
 }
 
-/// Each code reads as the bytes it holds, binary or text in any
-/// character set, with its GS1 fields apart and its place among the codes
-/// of one content, quickly read or thoroughly.
 #[test]
 fn a_code_reads_as_the_bytes_it_holds() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
     for wanted in contents() {
-        // The formats of the features this build has.
         if !wanted.format.is_enabled() {
             continue;
         }
@@ -559,10 +499,6 @@ fn a_code_reads_as_the_bytes_it_holds() {
     }
 }
 
-/// The one ZXing photo only rxing's older QR reader reads does not read:
-/// the decoder leaves that reader out (ADR 0014). Once rxing's QR reader
-/// ported from zxing-cpp reads it, raise qrcode-4's least to 37 and drop
-/// this test.
 #[test]
 fn a_qr_code_only_rxings_older_reader_reads_is_not_read() {
     let photo = photo("qrcode-4", "09.png");
@@ -614,7 +550,6 @@ fn bytes_that_are_not_an_image_are_refused() {
             len: 12
         }
     );
-    // The last row needs only its own pixels.
     assert!(LumaImage::with_row_stride(&bytes, 2, 3, 5).is_ok());
     assert_eq!(
         LumaImage::with_row_stride(&bytes, 3, 3, 5).unwrap_err(),
@@ -625,8 +560,6 @@ fn bytes_that_are_not_an_image_are_refused() {
     );
 }
 
-/// `try_decode` reads what `decode` reads, and an image without a code is
-/// no error: it holds none.
 #[test]
 fn try_decode_reads_as_decode_does() {
     let pixels = image::open(

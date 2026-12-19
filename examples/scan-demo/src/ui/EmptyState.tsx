@@ -2,10 +2,6 @@ import { createMotion, type JSX, Text, View } from "nsh";
 import { Icon, type IconName } from "./Icon";
 import { motion } from "./motion";
 
-/**
- * A screen with nothing to show yet and why: a glyph, a title, a sentence and an optional action. It
- * rises and fades in when it arrives.
- */
 export function EmptyState(props: { icon: IconName; title: string; description: string; action?: JSX.Element }) {
   const arrive = createMotion({ enter: motion.rise() });
   return (

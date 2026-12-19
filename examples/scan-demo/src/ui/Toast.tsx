@@ -5,7 +5,6 @@ import { duration } from "./motion";
 
 const SHOWN = 3;
 const TIMEOUT = 2000;
-/** How often the manager moves its toasts on (ms). */
 const TICK = 50;
 
 const manager = new ToastManager();
@@ -18,7 +17,6 @@ setInterval(() => {
   if (manager.advance(expanded()).changed) sync();
 }, TICK);
 
-/** What a toast tells: something done (a check), or something that could not be done (a warning). */
 export type ToastKind = "done" | "failed";
 
 interface Message {
@@ -26,7 +24,6 @@ interface Message {
   kind: ToastKind;
 }
 
-/** Shows `text` briefly at the top of the screen, above any sheet. */
 export function toast(text: string, kind: ToastKind = "done") {
   manager.push(crypto.randomUUID(), { text, kind } satisfies Message, { timeout: TIMEOUT });
   sync();
@@ -75,10 +72,6 @@ function Toaster() {
   );
 }
 
-/**
- * Where toasts show. It mounts while a toast is mounted, so its overlay is made after any sheet that
- * is open and draws over it; it lets presses through to what is below.
- */
 export function ToastHost() {
   return (
     <If when={shown().length > 0}>

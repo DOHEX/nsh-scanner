@@ -1,22 +1,4 @@
 #!/bin/sh
-# Runs the camera's tests on the Android device or emulator adb reaches:
-# nsh.scanner.ScannerCamera from android/java, with the tests in
-# android/test/java and stand-ins for Rust's native methods
-# (android/test/jni), built into an app of their own and run by
-# `am instrument`. Most tests need only a screen; the camera's need a back
-# camera, which an emulator has with `-camera-back emulated` (CI).
-#
-# It needs:
-# - the Android SDK (ANDROID_HOME or ANDROID_SDK_ROOT, else ~/Android/Sdk or
-#   ~/Library/Android/sdk) with the platform of API 35, build tools and
-#   platform tools;
-# - the NDK (ANDROID_NDK_HOME, else ANDROID_NDK_LATEST_HOME, else the newest
-#   in the SDK's ndk/), for the stand-ins;
-# - a JDK of 11 or later (JAVA_HOME, else javac on PATH);
-# - one device or emulator, which the tests' app is installed on, with the
-#   camera's permission granted.
-#
-#   android/test/run.sh
 set -eu
 
 api=35
@@ -76,7 +58,6 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 mkdir -p "$out/classes" "$out/dex" "$out/apk/lib/$abi"
 
-# The camera's classes as the jar has them, and the tests'.
 find "$android/java" "$here/java" -name '*.java' | sort | sed 's/.*/"&"/' >"$out/sources"
 "${bin}javac" --release 11 -encoding UTF-8 -Xlint:all -Werror \
     -cp "$android_jar" -d "$out/classes" @"$out/sources"
@@ -96,10 +77,8 @@ cp "$out/dex/classes.dex" "$out/apk/"
     --out "$out/tests.apk" "$out/aligned.apk"
 
 "$adb" uninstall "$package" >/dev/null 2>&1 || true
-# -g: with the camera's permission.
 "$adb" install -r -t -g "$out/tests.apk" >/dev/null
 "$adb" logcat -c || true
-# -r: the result code too, which only the raw form prints.
 "$adb" shell am instrument -w -r "$package/.Runner" | tr -d '\r' >"$out/result"
 cat "$out/result"
 if grep -q '^OK (' "$out/result" && grep -q '^INSTRUMENTATION_CODE: -1$' "$out/result"; then

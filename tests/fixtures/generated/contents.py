@@ -1,7 +1,8 @@
 """Makes the codes of `tests/decode.rs`'s `contents()` with libzint.
 
-The other images here were made by `qrencode` and `zint` (`GENERATED` in
-`tests/decode.rs`). These need segments, character sets and headers that
+The other images here were made by `qrencode -s 6 -m 4` and
+`zint --scale=6` (`--scale=3` for PDF417), as `GENERATED` in
+`tests/decode.rs` lists them. These need segments, character sets and headers that
 are easier to ask for from libzint's Python bindings, pinned so the images
 come out the same:
 

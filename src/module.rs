@@ -1,6 +1,3 @@
-//! [`Scanner`]: whether there is a camera to scan with, and whether the
-//! user lets the app use it.
-
 use nsh_core::prelude::*;
 
 use crate::fake;
@@ -71,7 +68,6 @@ use crate::android as platform;
 #[cfg(target_os = "ios")]
 use crate::ios as platform;
 
-/// Where there is no camera to scan with.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod platform {
     use super::CameraAccess;

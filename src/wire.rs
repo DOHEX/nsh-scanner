@@ -1,10 +1,3 @@
-//! What crosses between a [`ScannerView`](crate::ScannerView)'s element and
-//! its native component, as JSON: the props the element sends (`running`,
-//! `paused`, `formats`, `scanArea`, `torch`, `zoom`, `facing`,
-//! `tapToFocus`) and the events the component emits (`ready` with what the
-//! camera can do, `scan` and `paused` with their codes, `error` with a code
-//! and a message).
-
 use nsh_core::JsonValue;
 use serde_json::json;
 
@@ -15,12 +8,10 @@ use crate::{
     geometry::{Point, Rect, Region},
 };
 
-/// `formats` as the element sends them: their names.
 pub(crate) fn formats_json(formats: &[BarcodeFormat]) -> JsonValue {
     formats.iter().map(|format| format.name()).collect()
 }
 
-/// The formats the element sent; names of no format are left out.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn formats_of(json: Option<&JsonValue>) -> Vec<BarcodeFormat> {
     json.and_then(JsonValue::as_array)
@@ -39,7 +30,6 @@ pub(crate) fn region_json(region: Region) -> JsonValue {
     })
 }
 
-/// The region the element sent; the whole when it sent none.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn region_of(json: Option<&JsonValue>) -> Region {
     let Some(json) = json.filter(|json| json.is_object()) else {
@@ -53,7 +43,6 @@ pub(crate) fn region_of(json: Option<&JsonValue>) -> Region {
     )
 }
 
-/// The data of a `scan` event: `{ codes }`.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn scan_json(codes: &[DetectedBarcode]) -> JsonValue {
     let codes: Vec<JsonValue> = codes
@@ -85,8 +74,6 @@ pub(crate) fn scan_json(codes: &[DetectedBarcode]) -> JsonValue {
     json!({ "codes": codes })
 }
 
-/// The codes of a `scan` event's data; codes of no format this crate
-/// offers are left out.
 pub(crate) fn codes_of(data: &JsonValue) -> Vec<DetectedBarcode> {
     data.get("codes")
         .and_then(JsonValue::as_array)
@@ -96,11 +83,6 @@ pub(crate) fn codes_of(data: &JsonValue) -> Vec<DetectedBarcode> {
         .collect()
 }
 
-/// A code as TS has it (`{ rawValue, bytes, format, gs1, sequence,
-/// boundingBox, points }`); `None` without a text, of no format this crate
-/// offers, or with `bytes` or a `sequence` that are none. Missing bytes are
-/// the text's UTF-8; a missing `gs1` false; a missing box or point list
-/// empty.
 pub(crate) fn code_of(code: &JsonValue) -> Option<DetectedBarcode> {
     let format = BarcodeFormat::from_name(code.get("format")?.as_str()?)?;
     let raw_value = code.get("rawValue")?.as_str()?.to_owned();
@@ -142,9 +124,6 @@ pub(crate) fn code_of(code: &JsonValue) -> Option<DetectedBarcode> {
     })
 }
 
-/// A code's `bytes`: an array of numbers 0 to 255, or the object of its
-/// indices a `Uint8Array` crosses to JSON as (`{ "0": 255 }`; `{}` empty),
-/// which a test's `app.fake` sends.
 fn bytes_of(json: &JsonValue) -> Option<Vec<u8>> {
     let byte = |value: &JsonValue| u8::try_from(value.as_u64()?).ok();
     match json {
@@ -156,8 +135,6 @@ fn bytes_of(json: &JsonValue) -> Option<Vec<u8>> {
     }
 }
 
-/// A code's `sequence`: `{ index, total, parity }`, an index below a total
-/// of 1 to 16, a parity of a byte.
 fn sequence_of(json: &JsonValue) -> Option<Sequence> {
     let field = |name| u32::try_from(json.get(name)?.as_u64()?).ok();
     let (index, total) = (field("index")?, field("total")?);
@@ -165,8 +142,6 @@ fn sequence_of(json: &JsonValue) -> Option<Sequence> {
     (index < total && total <= 16 && parity <= 0xff).then(|| Sequence::new(index, total, parity))
 }
 
-/// What a `ready` event tells of the camera that started: whether it has a
-/// torch, and how far it zooms; none and 1 when it says nothing.
 pub(crate) fn ready_of(data: &JsonValue) -> (bool, f32) {
     let torch = data
         .get("torch")
@@ -179,19 +154,15 @@ pub(crate) fn ready_of(data: &JsonValue) -> (bool, f32) {
     (torch, if zoom >= 1.0 { zoom } else { 1.0 })
 }
 
-/// The data of a `ready` event: `{ torch, maxZoom }` (Android's Java
-/// builds its own).
 #[cfg(any(target_os = "ios", test))]
 pub(crate) fn ready_json(torch: bool, max_zoom: f32) -> JsonValue {
     json!({ "torch": torch, "maxZoom": max_zoom })
 }
 
-/// A facing as the element sends it: its name.
 pub(crate) fn facing_json(facing: CameraFacing) -> JsonValue {
     facing.name().into()
 }
 
-/// The facing the element sent; the back camera's when it sent none.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn facing_of(json: Option<&JsonValue>) -> CameraFacing {
     json.and_then(JsonValue::as_str)
@@ -199,8 +170,6 @@ pub(crate) fn facing_of(json: Option<&JsonValue>) -> CameraFacing {
         .unwrap_or_default()
 }
 
-/// A zoom as the element sends it: 1 (none) for what is not a number of
-/// 1 or more.
 pub(crate) fn zoom_json(zoom: f32) -> JsonValue {
     json!(if zoom >= 1.0 && zoom.is_finite() {
         zoom
@@ -209,13 +178,11 @@ pub(crate) fn zoom_json(zoom: f32) -> JsonValue {
     })
 }
 
-/// The data of an `error` event: `{ code, message }`.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) fn error_json(code: &str, message: &str) -> JsonValue {
     json!({ "code": code, "message": message })
 }
 
-/// Field `name` of an `error` event's data; empty when missing.
 pub(crate) fn text(data: &JsonValue, name: &str) -> String {
     data.get(name)
         .and_then(JsonValue::as_str)
@@ -223,7 +190,6 @@ pub(crate) fn text(data: &JsonValue, name: &str) -> String {
         .to_owned()
 }
 
-/// Field `name` of `json` as a number; 0 when missing.
 fn number(json: &JsonValue, name: &str) -> f32 {
     json.get(name).and_then(JsonValue::as_f64).unwrap_or(0.0) as f32
 }
@@ -288,7 +254,6 @@ mod tests {
             code_of(&json)
         };
         assert_eq!(code(json!({ "bytes": [0, 255] })).unwrap().bytes, [0, 255]);
-        // A Uint8Array, as JSON has it.
         assert_eq!(
             code(json!({ "bytes": { "0": 7, "1": 255 } }))
                 .unwrap()

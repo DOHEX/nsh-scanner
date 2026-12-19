@@ -1,7 +1,3 @@
-//! Where codes are: [`Point`] and [`Rect`] in an upright image's pixels
-//! (or a view's points), the [`Region`] a decode reads, the window of
-//! pixels it copies, and how a camera's frame fills its view.
-
 use nsh_core::prelude::*;
 
 use crate::image::{LumaImage, Rotation};
@@ -50,8 +46,6 @@ impl Rect {
         }
     }
 
-    /// The smallest rectangle holding `points`; empty at the origin for
-    /// none.
     pub(crate) fn around(points: &[Point]) -> Self {
         let Some(first) = points.first() else {
             return Self::default();
@@ -111,8 +105,6 @@ impl Default for Region {
     }
 }
 
-/// The whole pixels of an upright image a decode reads: its region,
-/// widened to whole pixels and cut to the image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Window {
     pub(crate) left: u32,
@@ -122,13 +114,10 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    /// The pixels of `region` in `image` once upright; `None` when it has
-    /// none (a region outside the image, empty or not a number).
     pub(crate) fn of(image: &LumaImage<'_>, region: Region) -> Option<Self> {
         let (width, height) = image.upright_size();
         let (left, right) = span(region.x, region.width, width);
         let (top, bottom) = span(region.y, region.height, height);
-        // Lazily: an empty span may end before it starts (a negative size).
         (right > left && bottom > top).then(|| Self {
             left,
             top,
@@ -137,24 +126,18 @@ impl Window {
         })
     }
 
-    /// Copies the window's pixels, upright, into `out`: `height` rows of
-    /// `width` bytes. `out` keeps its allocation from one frame to the
-    /// next.
     pub(crate) fn copy(&self, image: &LumaImage<'_>, out: &mut Vec<u8>) {
         let (left, top) = (self.left as usize, self.top as usize);
         let (width, height) = (self.width as usize, self.height as usize);
         let (stored_width, stored_height) = (image.width() as usize, image.height() as usize);
         out.clear();
         out.reserve(width * height);
-        // Upright pixel (u, v) is stored at the pixel each arm names.
         match image.rotation() {
-            // (u, v)
             Rotation::Upright => {
                 for v in top..top + height {
                     out.extend_from_slice(&image.row(v)[left..left + width]);
                 }
             }
-            // (stored_width - 1 - u, stored_height - 1 - v)
             Rotation::Clockwise180 => {
                 for v in top..top + height {
                     let row = image.row(stored_height - 1 - v);
@@ -162,13 +145,11 @@ impl Window {
                     out.extend(row[start..start + width].iter().rev());
                 }
             }
-            // (v, stored_height - 1 - u)
             Rotation::Clockwise90 => {
                 for v in top..top + height {
                     out.extend((left..left + width).map(|u| image.at(v, stored_height - 1 - u)));
                 }
             }
-            // (stored_width - 1 - v, u)
             Rotation::Clockwise270 => {
                 for v in top..top + height {
                     out.extend((left..left + width).map(|u| image.at(stored_width - 1 - v, u)));
@@ -177,39 +158,25 @@ impl Window {
         }
     }
 
-    /// Point (`x`, `y`) of the window's pixels as a point of the whole
-    /// upright image.
     pub(crate) fn to_image(self, x: f32, y: f32) -> Point {
         Point::new(x + self.left as f32, y + self.top as f32)
     }
 }
 
-/// How an upright frame fills the view showing it, as a camera's preview
-/// does: scaled to cover the view, centered, its overflow cut off; and
-/// mirrored, left for right, as a front camera's preview shows it.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Fill {
-    /// The frame's width and height, in pixels.
     frame: (f32, f32),
-    /// The view's width and height, in points.
     view: (f32, f32),
-    /// Points per pixel.
     scale: f32,
-    /// Where the frame's top-left corner is in the view (negative on the
-    /// sides cut off).
     offset: (f32, f32),
-    /// Whether the view shows the frame left for right.
     mirrored: bool,
 }
 
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 impl Fill {
-    /// A `frame` (upright pixels) covering a `view` (points); `None`
-    /// while either is empty (a view not laid out yet).
     pub(crate) fn new(frame: (u32, u32), view: (f32, f32)) -> Option<Self> {
         let frame = (frame.0 as f32, frame.1 as f32);
-        // `!(… > 0)` also refuses what is not a number.
         if !(frame.0 > 0.0 && frame.1 > 0.0 && view.0 > 0.0 && view.1 > 0.0) {
             return None;
         }
@@ -226,22 +193,15 @@ impl Fill {
         })
     }
 
-    /// The same fill, the view showing the frame left for right
-    /// (`mirrored`, a front camera's) or as it is.
     pub(crate) fn mirrored(self, mirrored: bool) -> Self {
         Self { mirrored, ..self }
     }
 
-    /// Whether the view shows the frame left for right.
     pub(crate) fn is_mirrored(&self) -> bool {
         self.mirrored
     }
 
-    /// `area` of the view (fractions of the view) as a region of the
-    /// frame (fractions of the frame).
     pub(crate) fn region(&self, area: Region) -> Region {
-        // Centered, so a mirrored view mirrors the frame about its middle:
-        // the area's mirror image in the view is its place in the frame.
         let x = if self.mirrored {
             1.0 - area.x - area.width
         } else {
@@ -257,7 +217,6 @@ impl Fill {
         )
     }
 
-    /// A point of the frame's pixels as a point of the view.
     pub(crate) fn to_view(self, point: Point) -> Point {
         let x = if self.mirrored {
             self.frame.0 - point.x
@@ -270,19 +229,14 @@ impl Fill {
         )
     }
 
-    /// The view's width and height, in points.
     pub(crate) fn view(&self) -> (f32, f32) {
         self.view
     }
 }
 
-/// `point` of an image stored `size` pixels large, standing upright once
-/// turned by `from`, as a point of the image standing upright once turned
-/// by `to`.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn turned(point: Point, size: (u32, u32), from: Rotation, to: Rotation) -> Point {
     let (width, height) = (size.0 as f32, size.1 as f32);
-    // As stored.
     let (x, y) = match from {
         Rotation::Upright => (point.x, point.y),
         Rotation::Clockwise90 => (point.y, height - point.x),
@@ -297,11 +251,8 @@ pub(crate) fn turned(point: Point, size: (u32, u32), from: Rotation, to: Rotatio
     }
 }
 
-/// The whole pixels from `start` to `start + len` (fractions of `size`),
-/// cut to `0..size`.
 fn span(start: f32, len: f32, size: u32) -> (u32, u32) {
     let size = size as f32;
-    // A float that is not a number turns into 0 as an integer.
     let from = (start * size).floor().clamp(0.0, size) as u32;
     let to = ((start + len) * size).ceil().clamp(0.0, size) as u32;
     (from, to)
@@ -311,12 +262,6 @@ fn span(start: f32, len: f32, size: u32) -> (u32, u32) {
 mod tests {
     use super::*;
 
-    /// Stored 3 wide and 2 high:
-    ///
-    /// ```text
-    /// 0 1 2
-    /// 3 4 5
-    /// ```
     const STORED: [u8; 6] = [0, 1, 2, 3, 4, 5];
 
     fn upright(rotation: Rotation, region: Region) -> (Option<Window>, Vec<u8>) {
@@ -333,14 +278,11 @@ mod tests {
     fn each_rotation_stands_the_image_upright() {
         let whole = Region::WHOLE;
         assert_eq!(upright(Rotation::Upright, whole).1, [0, 1, 2, 3, 4, 5]);
-        // Turned a quarter clockwise: the left column, bottom up, is the top row.
         assert_eq!(upright(Rotation::Clockwise90, whole).1, [3, 0, 4, 1, 5, 2]);
         assert_eq!(upright(Rotation::Clockwise180, whole).1, [5, 4, 3, 2, 1, 0]);
         assert_eq!(upright(Rotation::Clockwise270, whole).1, [2, 5, 1, 4, 0, 3]);
     }
 
-    /// The middle of each pixel of the image standing one way, turned to
-    /// another, is the middle of the same pixel as it stands that way.
     #[test]
     fn a_point_turns_with_the_image_it_is_in() {
         let ways = [
@@ -368,11 +310,6 @@ mod tests {
 
     #[test]
     fn a_region_reads_its_pixels_of_the_upright_image() {
-        // Upright after a quarter turn (2 wide, 3 high):
-        //
-        // 3 0
-        // 4 1
-        // 5 2
         let (window, out) = upright(
             Rotation::Clockwise90,
             Region::new(0.5, 1.0 / 3.0, 0.5, 2.0 / 3.0),
@@ -403,7 +340,6 @@ mod tests {
             Region::new(0.0, 0.0, 0.0, 1.0),
             Region::new(1.0, 0.0, 0.5, 1.0),
             Region::new(f32::NAN, 0.0, 1.0, 1.0),
-            // Ending before it starts.
             Region::new(0.5, 0.5, -0.4, -0.4),
         ] {
             assert_eq!(upright(Rotation::Upright, region).0, None, "{region:?}");
@@ -412,8 +348,6 @@ mod tests {
 
     #[test]
     fn a_frame_covers_its_view_and_cuts_its_overflow_evenly() {
-        // A 720 × 1280 frame in a view as tall but relatively wider: the
-        // frame's width fills the view's, and its height overflows.
         let fill = Fill::new((720, 1280), (400.0, 600.0)).unwrap();
         let scale = 400.0 / 720.0;
         let cut = (1280.0 * scale - 600.0) / 2.0;
@@ -425,7 +359,6 @@ mod tests {
         let corner = fill.to_view(Point::new(720.0, 1280.0));
         assert!((corner.x - 400.0).abs() < 1e-3 && (corner.y - (600.0 + cut)).abs() < 1e-3);
 
-        // The whole view is the frame's whole width and its middle rows.
         let whole = fill.region(Region::WHOLE);
         let rows = 600.0 / scale / 1280.0;
         assert!(
@@ -435,7 +368,6 @@ mod tests {
         assert!((whole.y - (1.0 - rows) / 2.0).abs() < 1e-6, "{whole:?}");
         assert!((whole.height - rows).abs() < 1e-6, "{whole:?}");
 
-        // A point of the region maps back to the view where it was asked.
         let area = Region::new(0.25, 0.5, 0.5, 0.25);
         let region = fill.region(area);
         let back = fill.to_view(Point::new(region.x * 720.0, region.y * 1280.0));
@@ -447,12 +379,9 @@ mod tests {
 
     #[test]
     fn a_mirrored_view_shows_the_frame_left_for_right() {
-        // A front camera's frame, 720 × 1280, cut at the top and bottom of
-        // a view 400 × 600, its preview a mirror image.
         let plain = Fill::new((720, 1280), (400.0, 600.0)).unwrap();
         let fill = plain.mirrored(true);
         assert!(fill.is_mirrored() && !plain.is_mirrored());
-        // The frame's left edge is the view's right, rows unchanged.
         let left = fill.to_view(Point::new(0.0, 640.0));
         assert!(
             (left.x - 400.0).abs() < 1e-3 && (left.y - 300.0).abs() < 1e-3,
@@ -466,8 +395,6 @@ mod tests {
         );
         assert!((shown.y - as_is.y).abs() < 1e-3);
 
-        // The view's left quarter is the frame's right quarter, and its
-        // points map back where they were asked.
         let area = Region::new(0.0, 0.25, 0.25, 0.5);
         let region = fill.region(area);
         assert!(
@@ -494,7 +421,6 @@ mod tests {
 
     #[test]
     fn padding_after_each_row_is_not_read() {
-        // Rows 3 bytes long, 5 apart; the last row ends at its last pixel.
         let stored = [0, 1, 2, 77, 77, 3, 4, 5];
         let image = LumaImage::with_row_stride(&stored, 3, 2, 5)
             .unwrap()

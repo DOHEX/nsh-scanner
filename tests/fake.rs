@@ -1,7 +1,3 @@
-//! The fake camera of headless runs (`"nsh-scanner/camera"`), driven as
-//! `nsh test` drives it: what the test shows it reaches the app as the
-//! view's events, as a device's camera would.
-
 use nsh_core::{element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 use nsh_scanner::{
@@ -12,9 +8,6 @@ use serde_json::{Value, json};
 
 const CAMERA: &str = "nsh-scanner/camera";
 
-/// `codes` as the app hears them: each code's text at its box's center;
-/// its bytes in hex when they are not its text's UTF-8, `gs1` for GS1 data
-/// and its place among the codes of one content.
 fn heard(codes: &[DetectedBarcode]) -> String {
     let at = |code: &DetectedBarcode| {
         let b = code.bounding_box;
@@ -43,10 +36,6 @@ fn button(label: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
     view().on_press(press).child(text(label))
 }
 
-/// A camera 400 × 800 points reading QR codes in a frame 200 points
-/// square at its middle, writing down what it hears and what the camera
-/// can do, with the app's buttons over it to pause it, stop it, light it,
-/// zoom it and turn it.
 #[component]
 fn Screen() -> impl IntoElement {
     let active = signal(true);
@@ -133,23 +122,17 @@ fn start() -> Headless {
     Headless::start(config).unwrap()
 }
 
-/// Asks the fake `method` with `args`.
 fn fake(app: &mut Headless, method: &str, args: Value) -> Result<Value, String> {
     let args = args.as_array().cloned().unwrap_or_default();
     app.call_fake(CAMERA, method, &args)
 }
 
-/// Waits until what the app wrote down so far is `wanted`, all of it.
 fn log_is(app: &mut Headless, wanted: &str) {
     if let Err(error) = app.wait_for(&format!("text:{wanted}")) {
         panic!("the app did not hear {wanted:?}: {error}");
     }
 }
 
-/// The camera runs as on a device whose user allowed it: it tells the
-/// codes it reads when they come into view, once while they stay, in the
-/// formats read and in the frame only. A code the test leaves unplaced is
-/// at the frame's middle.
 #[test]
 fn a_running_camera_tells_the_codes_it_reads_once() {
     let mut app = start();
@@ -174,7 +157,6 @@ fn a_running_camera_tells_the_codes_it_reads_once() {
     )
     .unwrap();
     log_is(&mut app, "ready; scan a@200,400; scan b@150,350");
-    // Out of view, then back: new again.
     fake(
         &mut app,
         "show",
@@ -203,9 +185,6 @@ fn a_running_camera_tells_the_codes_it_reads_once() {
     );
 }
 
-/// A code the test shows has the bytes, GS1 data and place among the
-/// codes of one content it gives, its text's UTF-8 when it gives none; two
-/// codes of one text in other bytes are two codes.
 #[test]
 fn a_shown_code_holds_the_bytes_it_is_given() {
     let mut app = start();
@@ -235,10 +214,6 @@ fn a_shown_code_holds_the_bytes_it_is_given() {
     }
 }
 
-/// A pause holds what the camera saw last and tells its codes; what the
-/// camera sees meanwhile is not read, a turn places the held codes anew,
-/// and after the pause every code in view is new. A camera started while
-/// paused is ready once the pause ends.
 #[test]
 fn a_pause_holds_what_the_camera_saw_last() {
     let mut app = start();
@@ -258,7 +233,6 @@ fn a_pause_holds_what_the_camera_saw_last() {
         "ready; scan a@200,400; paused a@200,400; moved a@400,200",
     );
 
-    // Stopped and started while paused: ready when it goes on.
     app.press("Stop").unwrap();
     app.press("Start").unwrap();
     app.press("Go on").unwrap();
@@ -270,9 +244,6 @@ fn a_pause_holds_what_the_camera_saw_last() {
     assert!(refused.contains("no paused ScannerView"), "{refused}");
 }
 
-/// A failing camera stops and says why, until the app starts it again;
-/// one the user does not allow says `EACCES`, and asking the user takes
-/// the answer the test set.
 #[test]
 fn a_camera_fails_or_waits_for_the_user() {
     let mut app = start();
@@ -311,7 +282,6 @@ fn a_camera_fails_or_waits_for_the_user() {
     );
     assert_eq!(Scanner::access(), CameraAccess::Granted);
 
-    // An app built without the camera's permission: not the user's answer.
     fake(&mut app, "access", json!(["undeclared"])).unwrap();
     assert_eq!(Scanner::access(), CameraAccess::Undeclared);
     app.press("Stop").unwrap();
@@ -323,23 +293,16 @@ fn a_camera_fails_or_waits_for_the_user() {
     );
 }
 
-/// Waits until the app shows `wanted` of what the camera can do.
 fn can_is(app: &mut Headless, wanted: &str) {
     if let Err(error) = app.wait_for(&format!("text:{wanted}")) {
         panic!("the app did not show {wanted:?}: {error}");
     }
 }
 
-/// `field` of the first view's camera, as the fake reports it.
 fn view_field(app: &mut Headless, field: &str) -> Value {
     fake(app, "views", json!([])).unwrap()[0][field].clone()
 }
 
-/// The fake device's back camera has a light and zooms to 4: the torch
-/// lights it, a zoom goes no further, and `onReady` says both. The front
-/// camera has no light; turning to it starts the camera anew, every code
-/// new again. Without a front camera, turning to it fails until the view
-/// turns back.
 #[test]
 fn the_torch_zoom_and_front_camera_work_as_the_device_lets_them() {
     let mut app = start();

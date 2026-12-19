@@ -2,7 +2,6 @@ import type { DetectedBarcode } from "nsh-scanner";
 import { type App, expect, open, test } from "nsh/test";
 import { scanFormats } from "./src/scan";
 
-/** The camera headless runs scan with: the test shows it codes. */
 const CAMERA = "nsh-scanner/camera";
 
 const camera = (access: string) => ({
@@ -13,10 +12,8 @@ const camera = (access: string) => ({
   },
 });
 
-/** A QR code 40 points square centered at (`x`, `y`) of the camera's view. */
 const code = (rawValue: string, x: number, y: number): DetectedBarcode => ({
   rawValue,
-  // The text's bytes: these are ASCII.
   bytes: Uint8Array.from(rawValue, (c) => c.charCodeAt(0)),
   format: "qr_code",
   gs1: false,
@@ -24,26 +21,20 @@ const code = (rawValue: string, x: number, y: number): DetectedBarcode => ({
   points: [],
 });
 
-/** What the camera sees from now on. */
 const show = (app: App, codes: Partial<DetectedBarcode>[]) => app.fake(CAMERA, "show", [codes]);
 
-/** How the camera runs. */
 const lens = async (app: App) =>
   ((await app.fake(CAMERA, "views")) as { paused: boolean; torch: boolean; zoom: number; facing: string }[])[0];
 
-/** Whether the camera holds its frame. */
 const held = async (app: App) => (await lens(app)).paused;
 
-/** Whether the toggle `selector` names is on, as screen readers hear it. */
 const on = (app: App, selector: string) => app.accessibility(selector)?.pressed === "true";
 
-/** The middle of what `selector` names. */
 const middle = (app: App, selector: string) => {
   const box = app.layout(selector)!;
   return [box.x + box.width / 2, box.y + box.height / 2];
 };
 
-/** Two codes side by side in the portrait scan frame (390 × 844, centered at 195, 422). */
 const pair = [code("https://nsh.dev/a", 95, 400), code("https://nsh.dev/b", 275, 400)];
 const markerA = "label:QR code, https://nsh.dev/a";
 const markerB = "label:QR code, https://nsh.dev/b";
@@ -66,13 +57,11 @@ test("allowing the camera starts scanning", async () => {
 test("the scan frame is a square in portrait and wide in landscape, with room for the hint", async () => {
   const app = await open("./App.tsx", { platform: "android", modules: camera("granted"), width: 400, height: 890 });
   await app.waitFor("Point at a QR code or barcode");
-  // Portrait: a square across most of the width, centered.
   const portrait = app.layout("id:scan-frame")!;
   expect(portrait.width).toBe(400 * 0.72);
   expect(portrait.height).toBe(portrait.width);
   expect(Math.abs(portrait.x + portrait.width / 2 - 200)).toBeLessThan(0.5);
   expect(Math.abs(portrait.y + portrait.height / 2 - 445)).toBeLessThan(0.5);
-  // Turned: as tall as the room less the hint's room above and below, half again as wide.
   await app.setViewport(890, 400);
   await app.waitUntil(() => app.layout("id:scan-frame")!.width > app.layout("id:scan-frame")!.height);
   const landscape = app.layout("id:scan-frame")!;
@@ -109,7 +98,6 @@ test("a code the camera reads holds the frame and opens its result; Scan Again s
   expect(await app.fake(CAMERA, "views")).toEqual([
     { running: true, paused: true, formats: scanFormats, torch: false, zoom: 1, facing: "back", tapToFocus: true },
   ]);
-  // The code taken away, the camera goes on and finds nothing.
   await show(app, []);
   await app.press("Scan Again");
   await app.waitFor("Scanned code", { state: "gone" });
@@ -129,13 +117,11 @@ test("several codes are marked to choose one; closing its sheet brings the choic
   await app.waitFor("Scanned code");
   expect(app.shows("text:https://nsh.dev/b")).toBe(true);
   expect(app.shows("text:https://nsh.dev/a")).toBe(false);
-  // Closed: the same held frame to choose from, though the codes left the camera meanwhile.
   await show(app, []);
   await app.back();
   await app.waitFor(markerA);
   expect(await held(app)).toBe(true);
 
-  // Cancelled: the camera goes on, and the codes turned down, back in view, are not taken again at once.
   await app.press("label:Cancel");
   await app.waitFor(markerA, { state: "gone" });
   await app.waitFor("Point at a QR code or barcode");
@@ -168,7 +154,6 @@ test("the torch, the zoom and the front camera are a press away", async () => {
   await app.waitUntil(() => on(app, "label:2× zoom"));
   expect(on(app, "label:1× zoom")).toBe(false);
   expect(await lens(app)).toMatchObject({ torch: true, zoom: 2, facing: "back" });
-  // The front camera has no torch: its button goes, and the light is off once the back camera is back.
   await app.press("label:Use front camera");
   await app.waitFor("label:Flashlight", { state: "gone" });
   expect(await lens(app)).toMatchObject({ torch: false, zoom: 2, facing: "front" });

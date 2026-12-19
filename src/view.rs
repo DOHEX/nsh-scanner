@@ -1,6 +1,3 @@
-//! [`ScannerView`]: the camera's live view, reading the codes in it, with
-//! the app's views over it; [`ScanArea`]: the part of it that is read.
-
 use nsh_core::{
     JsonValue, Measurement,
     element::{ElementRef, NativeEvent, Style, codes, native},
@@ -37,8 +34,6 @@ pub const UNAVAILABLE: &str = codes::UNAVAILABLE;
 /// metadata, so an app built by `nsh` does not see it.
 pub const UNDECLARED: &str = "ERR_PERMISSION_UNDECLARED";
 
-/// The native component of [`ScannerView`], which this crate registers on
-/// Android and iOS.
 pub(crate) const VIEW_COMPONENT: &str = "nsh-scanner/view";
 
 /// The props of [`ScannerView`].
@@ -121,21 +116,13 @@ pub struct ScanAreaProps {
     pub children: Prop<Children>,
 }
 
-/// What a [`ScannerView`] shares with the [`ScanArea`] in it.
 #[derive(Clone, Copy)]
 struct Surface {
-    /// The scanner's view.
     view: ElementRef,
-    /// The view's width and height, 0 until it is laid out.
     size: Signal<(f32, f32)>,
-    /// The area in the view, while one is, with its number: an area
-    /// leaving clears only itself, not the one that came after it.
     area: Stored<Option<(u64, ElementRef)>>,
-    /// The areas made in the view so far.
     areas: Stored<u64>,
-    /// The part read: the area's place in the view, the whole without one.
     region: Signal<Region>,
-    /// The measurements asked for, so an answer to an older one is left.
     asked: Stored<u64>,
 }
 
@@ -151,7 +138,6 @@ impl Surface {
         }
     }
 
-    /// Measures the area in the view again, after either was laid out.
     fn place(self) {
         let Some((_, area)) = self.area.get() else {
             return;
@@ -160,7 +146,6 @@ impl Surface {
             *n += 1;
             *n
         });
-        // Both asked before either is awaited: from the same layout.
         let (view, area) = (self.view.measure(), area.measure());
         spawn(async move {
             let (view, area) = (view.await, area.await);
@@ -174,9 +159,6 @@ impl Surface {
     }
 }
 
-/// Where `area` is in `view`, in fractions of `view`: both measured in
-/// the same root view, so their difference is the area's place in the
-/// view, whatever views lie between.
 fn region_in(view: &Measurement, area: &Measurement) -> Region {
     let (width, height) = (view.frame.size.width.0, view.frame.size.height.0);
     if width <= 0.0 || height <= 0.0 {
@@ -257,7 +239,6 @@ pub enum ScannerViewEvent {
     },
 }
 
-/// Whether the platform has the scanner's native view.
 pub(crate) fn scans_here() -> bool {
     matches!(os(), Os::Android | Os::Ios)
 }
@@ -306,8 +287,6 @@ pub fn ScannerView(props: ScannerViewProps, cx: Scope<ScannerViewEvent>) -> impl
         .child(props.children)
 }
 
-/// The camera's layer of a [`ScannerView`], reading the part of `surface`
-/// its area covers.
 fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surface) -> AnyElement {
     if let Some(fake) = fake::installed() {
         return fake::view_camera(fake, props, cx, surface.region, surface.size);
@@ -327,7 +306,6 @@ fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surfac
     if !scans_here() {
         effect(move || {
             if active.get() {
-                // After the element is in place, where its handler hears it.
                 spawn(async move {
                     cx.emit(ScannerViewEvent::Error {
                         code: UNAVAILABLE.into(),
@@ -415,8 +393,6 @@ pub fn ScanArea(props: ScanAreaProps) -> impl IntoElement {
         mask_style,
         children,
     } = props;
-    // The mask reaches the view's longer side out from the area: to the
-    // view's edges, whatever the area's place in it.
     let reach = move || {
         surface.map_or(0.0, |s| {
             let (width, height) = s.size.get();
@@ -430,9 +406,6 @@ pub fn ScanArea(props: ScanAreaProps) -> impl IntoElement {
                 surface.place();
             }
         })
-        // Mounted from the start, empty without a class: a mask mounting in
-        // the pass the area's children mount in would land over them (NSH
-        // inserts a branch on top when the branch after it mounts with it).
         .child(
             [Side::Top, Side::Bottom, Side::Left, Side::Right]
                 .map(|side| mask(side, reach, mask_class, mask_style)),
@@ -440,7 +413,6 @@ pub fn ScanArea(props: ScanAreaProps) -> impl IntoElement {
         .child(children)
 }
 
-/// A side of a [`ScanArea`].
 #[derive(Clone, Copy)]
 enum Side {
     Top,
@@ -449,10 +421,6 @@ enum Side {
     Right,
 }
 
-/// The mask beyond `side` of a [`ScanArea`], `reach` points out from it;
-/// the top and bottom ones as wide as the view, the left and right ones
-/// as high as the area, so the four do not overlap. Without a `class` it
-/// takes no room.
 fn mask(
     side: Side,
     reach: impl Fn() -> f32 + 'static,
@@ -482,7 +450,6 @@ fn mask(
 mod tests {
     use super::*;
 
-    /// The name `tests/headless.rs` finds the camera's native view by.
     #[test]
     fn the_native_view_keeps_its_name() {
         assert_eq!(VIEW_COMPONENT, "nsh-scanner/view");

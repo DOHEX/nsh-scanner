@@ -2,22 +2,15 @@ import { Text, View } from "nsh";
 import { Toggle, ToggleGroup } from "nsh/base";
 import { transition } from "./motion";
 
-/** One choice of a `Segmented`: its short label, and what screen readers say when the label is not enough. */
 export interface Segment<T extends string | number> {
   value: T;
   label: string;
   accessibilityLabel?: string;
 }
 
-/** A segment's size (points): 48 wide and 40 tall, its target reaching 48 across the pill's inset. */
 const WIDTH = 48;
 const HEIGHT = 40;
 
-/**
- * A pill of exclusive choices over the camera, in a row or, `vertical`, a column: one selection slides to the choice
- * pressed. Each segment is a toggle screen readers hear as on or off, the group one toolbar named by `label`. The
- * caller keeps the value and places the pill, never colors it.
- */
 export function Segmented<T extends string | number>(props: {
   label: string;
   segments: Segment<T>[];
@@ -25,7 +18,6 @@ export function Segmented<T extends string | number>(props: {
   onChange: (value: T) => void;
   vertical?: boolean;
 }) {
-  // A binding (the component runs once): the selected segment's place, current as `value` changes.
   const selected = () => Math.max(0, props.segments.findIndex((segment) => segment.value === props.value));
   return (
     <ToggleGroup

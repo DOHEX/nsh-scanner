@@ -11,11 +11,9 @@ const phases: Record<CameraAccess, Phase> = {
   notDetermined: "explain",
   denied: "denied",
   unavailable: "unavailable",
-  // A build without the camera's permission: nothing the user can do.
   undeclared: "unavailable",
 };
 
-/** The scanner as the camera allows it: what the user can scan with, and what they must do first. */
 export function ScanScreen() {
   const phase = signal<Phase>("checking");
   const asking = signal(false);
@@ -26,7 +24,6 @@ export function ScanScreen() {
   };
   void check();
 
-  // The user may allow the camera in Settings and come back.
   effect(() => {
     if (lifecycle() !== "active" || untracked(phase) !== "denied") return;
     phase.set(phases[Scanner.access()]);

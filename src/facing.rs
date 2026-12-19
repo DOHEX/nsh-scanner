@@ -1,5 +1,3 @@
-//! [`CameraFacing`]: which of the device's cameras a view scans with.
-
 use nsh_core::prelude::*;
 
 /// Which camera a [`ScannerView`](crate::ScannerView) scans with: the one

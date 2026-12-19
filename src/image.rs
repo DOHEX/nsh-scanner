@@ -1,6 +1,3 @@
-//! [`LumaImage`]: the grayscale pixels the decoder reads, and how they
-//! stand ([`Rotation`]).
-
 use std::fmt;
 
 /// How far an image must turn clockwise to stand upright: how a camera's
@@ -23,7 +20,6 @@ pub enum Rotation {
 }
 
 impl Rotation {
-    /// The width and height of an image stored `size` large, once upright.
     pub(crate) fn upright_size(self, (width, height): (u32, u32)) -> (u32, u32) {
         match self {
             Self::Upright | Self::Clockwise180 => (width, height),
@@ -31,8 +27,6 @@ impl Rotation {
         }
     }
 
-    /// The turn of `degrees` clockwise, as Android's camera tells it: a
-    /// multiple of 90 of any sign. Any other angle is upright.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn clockwise(degrees: i32) -> Self {
         match degrees.rem_euclid(360) {
@@ -122,13 +116,11 @@ impl<'a> LumaImage<'a> {
         self.rotation.upright_size((self.width, self.height))
     }
 
-    /// Row `y` as stored, `width` bytes.
     pub(crate) fn row(&self, y: usize) -> &'a [u8] {
         let start = y * self.row_stride;
         &self.data[start..start + self.width as usize]
     }
 
-    /// The byte of stored pixel (`x`, `y`).
     pub(crate) fn at(&self, x: usize, y: usize) -> u8 {
         self.data[y * self.row_stride + x]
     }
@@ -180,8 +172,6 @@ impl std::error::Error for ImageError {}
 mod tests {
     use super::*;
 
-    /// The turns `ScannerCamera` hands Rust with each frame, and those a
-    /// sum of angles gives before it is taken modulo 360.
     #[test]
     fn degrees_clockwise_are_a_rotation() {
         let cases = [

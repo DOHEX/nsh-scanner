@@ -1,0 +1,163 @@
+android/AndroidManifest.xml	<!-- The manifest of android/nsh-scanner.aar, which NSH joins to the app's (ADR 0013).
+android/AndroidManifest.xml	ERR_FEATURE_UNAVAILABLE_ON_PLATFORM, so none of them is required. -->
+android/AndroidManifest.xml	The CAMERA permission comes from [package.metadata.nsh.android]; without these
+android/AndroidManifest.xml	features Google Play reads it as needing a back camera with autofocus and hides
+android/AndroidManifest.xml	the app from devices without one. The scanner reports a missing camera as
+android/java/nsh/scanner/ScannerCamera.java	*
+android/java/nsh/scanner/ScannerCamera.java	*
+android/java/nsh/scanner/ScannerCamera.java	* #FOCUS_AREA} of its shorter side square, kept within it.
+android/java/nsh/scanner/ScannerCamera.java	* #showHeld}) until the preview's first frame after it, the background between included.
+android/java/nsh/scanner/ScannerCamera.java	* <p>The UI thread runs the view's callbacks and decides whether the camera is open ({@link #update}): while the
+android/java/nsh/scanner/ScannerCamera.java	* <p>The element's controls go into the preview's request on the camera's thread: the torch ({@link #setTorch}) and
+android/java/nsh/scanner/ScannerCamera.java	* A touch on the view: one that lifts where it went down is a tap, which focuses there while the camera shows its
+android/java/nsh/scanner/ScannerCamera.java	* Draws the frame held as the preview draws the camera's frames: turned upright on the display as it is now,
+android/java/nsh/scanner/ScannerCamera.java	* Fills the view with the preview, upright on the display, and the frame held as well, and tells Rust. The view
+android/java/nsh/scanner/ScannerCamera.java	* Focuses, and meters, on point ({@code u}, {@code v}) of the frames as stored (fractions of their width and
+android/java/nsh/scanner/ScannerCamera.java	* From the frame's pixels to the view's.
+android/java/nsh/scanner/ScannerCamera.java	* Hands Rust the planes of a frame {@code width} × {@code height} pixels large, which must turn {@code rotation}
+android/java/nsh/scanner/ScannerCamera.java	* How a view {@code width} × {@code height} shows a frame {@code frameWidth} × {@code frameHeight} as stored:
+android/java/nsh/scanner/ScannerCamera.java	* How far the camera's frames turn clockwise to stand upright on the display: the front camera's sensor turns the
+android/java/nsh/scanner/ScannerCamera.java	* Point ({@code x}, {@code y}) of a view {@code width} × {@code height} showing frames {@code frameWidth} ×
+android/java/nsh/scanner/ScannerCamera.java	* Rust is done with the buffers when it returns.
+android/java/nsh/scanner/ScannerCamera.java	* Shows over the preview the frame pause {@code pause} holds: {@code width} × {@code height} pixels as the camera
+android/java/nsh/scanner/ScannerCamera.java	* Tells Rust how the view shows the camera's frames: turned {@code rotation} degrees clockwise to stand upright,
+android/java/nsh/scanner/ScannerCamera.java	* The camera of one scanner view, made for its element by the crate's Rust ({@code src/android.rs}): the back or
+android/java/nsh/scanner/ScannerCamera.java	* The element holds a frame, pause {@code pause} of Rust's ({@link #showHeld} shows it), or goes on: the frame
+android/java/nsh/scanner/ScannerCamera.java	* The frames' size and the preview's: of one aspect ratio, so both show the same field, the one closest to the
+android/java/nsh/scanner/ScannerCamera.java	* The sensor's area to focus on at point ({@code u}, {@code v}) of frames {@code frameWidth} × {@code
+android/java/nsh/scanner/ScannerCamera.java	* What the opened camera offers of the controls: a torch, a zoom (by ratio from API 30, else by cropping its
+android/java/nsh/scanner/ScannerCamera.java	* camera opens tells the element it is ready, once the frame held (below) is gone. A paused camera stays open with
+android/java/nsh/scanner/ScannerCamera.java	* camera without areas to focus on. Camera thread.
+android/java/nsh/scanner/ScannerCamera.java	* camera, tells the element, and keeps it closed until the element runs it again. The preview's first frame after the
+android/java/nsh/scanner/ScannerCamera.java	* changed. Registered by {@code src/android.rs}.
+android/java/nsh/scanner/ScannerCamera.java	* decoding thread.
+android/java/nsh/scanner/ScannerCamera.java	* degrees clockwise to stand upright on the display, shown in a view {@code viewWidth} × {@code viewHeight} dp
+android/java/nsh/scanner/ScannerCamera.java	* element runs it, the view shows, and the app may use the camera. The camera's own thread opens and closes it and
+android/java/nsh/scanner/ScannerCamera.java	* frameHeight}: the frames show the middle of {@code field} of their own ratio, and the area is {@link
+android/java/nsh/scanner/ScannerCamera.java	* front camera's preview ({@link #setFacing}), through Camera2, in a {@link TextureView} it fills as a viewfinder does (scaled to cover the
+android/java/nsh/scanner/ScannerCamera.java	* height) for {@link #FOCUS_HOLD} ms, then lets the camera focus on its own again. Nothing while paused, or on a
+android/java/nsh/scanner/ScannerCamera.java	* height, kept within the frame.
+android/java/nsh/scanner/ScannerCamera.java	* held shows until the preview's first frame, at once gone if the camera is not open. UI thread.
+android/java/nsh/scanner/ScannerCamera.java	* image, as the camera's framework shows it: its frames go to Rust as they are, with word that the view mirrors them.
+android/java/nsh/scanner/ScannerCamera.java	* in a view {@code viewWidth} × {@code viewHeight} dp large; the codes of a frame held are placed anew when that
+android/java/nsh/scanner/ScannerCamera.java	* its repeating request stopped ({@link #setPaused}), and the frame Rust holds shows over the preview ({@link
+android/java/nsh/scanner/ScannerCamera.java	* large: its luminance in rows {@code rowStride} bytes apart, and its chroma, one sample of {@code u} and one of
+android/java/nsh/scanner/ScannerCamera.java	* other way as the display does.
+android/java/nsh/scanner/ScannerCamera.java	* preview. The app's views over the camera take theirs first. UI thread.
+android/java/nsh/scanner/ScannerCamera.java	* receives its frames; a camera that opens for a decision taken back since is closed at once. An error closes the
+android/java/nsh/scanner/ScannerCamera.java	* scaled to cover the view, centered. UI thread.
+android/java/nsh/scanner/ScannerCamera.java	* sensor), areas to focus and meter on. Camera thread.
+android/java/nsh/scanner/ScannerCamera.java	* shows the camera's buffer upright in the device's natural orientation, stretched over the view; this undoes the
+android/java/nsh/scanner/ScannerCamera.java	* stores them, four bytes of RGBA each, copied before this returns. Nothing once that pause ended. Rust's
+android/java/nsh/scanner/ScannerCamera.java	* stretch, turns the picture back by the display's rotation and scales it to cover the view, centered. UI thread.
+android/java/nsh/scanner/ScannerCamera.java	* that stands it upright on the display and the view's size.
+android/java/nsh/scanner/ScannerCamera.java	* the view shows it left for right if {@code mirrored} (the front camera's). Registered by {@code src/android.rs};
+android/java/nsh/scanner/ScannerCamera.java	* the zoom ({@link #setZoom}) as far as the camera has them, which the element is told when it is ready; a tap on the
+android/java/nsh/scanner/ScannerCamera.java	* turned {@code turn} degrees clockwise, left for right if {@code mirrored}, scaled to cover the view, centered.
+android/java/nsh/scanner/ScannerCamera.java	* view focuses there for {@link #FOCUS_HOLD} ms ({@link #setTapToFocus}). The front camera's preview is a mirror
+android/java/nsh/scanner/ScannerCamera.java	* view's; the largest of it within {@link #MAX_FRAME} and {@link #MAX_PREVIEW}.
+android/java/nsh/scanner/ScannerCamera.java	* view, cut at the sides it overflows), and the planes of each frame handed to Rust ({@link #frame}) with the turn
+android/java/nsh/scanner/ScannerCamera.java	* {@code frameHeight} as {@link #shown} does: where it is in the frame as stored, in fractions of its width and
+android/java/nsh/scanner/ScannerCamera.java	* {@code v} for each 2 × 2 pixels, {@code chromaPixelStride} bytes apart in rows {@code chromaRowStride} apart;
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	*/
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/**
+android/java/nsh/scanner/ScannerCamera.java	/** A display turned: a half turn changes no size, so only this tells. */
+android/java/nsh/scanner/ScannerCamera.java	/** A tap on the view focuses there. */
+android/java/nsh/scanner/ScannerCamera.java	/** A tap's focus ends: the camera focuses on its own again. Camera thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** An error closed the camera: it stays closed until the element runs it again. */
+android/java/nsh/scanner/ScannerCamera.java	/** Changes with each open and close: callbacks of an earlier one close what they get. */
+android/java/nsh/scanner/ScannerCamera.java	/** Changes with each tap's focus and each open: an earlier tap's end does nothing. */
+android/java/nsh/scanner/ScannerCamera.java	/** Closes the camera and tells the element why; it stays closed until the element runs it again. */
+android/java/nsh/scanner/ScannerCamera.java	/** Closes what is open; callbacks of the camera being opened close it when they come. */
+android/java/nsh/scanner/ScannerCamera.java	/** Focuses on point ({@code x}, {@code y}) of the view, in its pixels. UI thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** How far the sensor's frames turn clockwise to stand upright in the device's natural orientation. */
+android/java/nsh/scanner/ScannerCamera.java	/** How long a tap's focus holds before the camera focuses on its own again, in ms. */
+android/java/nsh/scanner/ScannerCamera.java	/** Opens or closes the camera as the element, the view and the permission now say. UI thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** Runs the preview request, or stops it while paused. Camera thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** Rust's native methods are not registered: logged once. Any thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** Rust's number of the element's pause: a frame of an earlier one is not shown. */
+android/java/nsh/scanner/ScannerCamera.java	/** Sets the torch and the zoom in the preview's request, as far as the camera has them. Camera thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** The data of {@code ready}: what the open camera can do. */
+android/java/nsh/scanner/ScannerCamera.java	/** The display's rotation from its natural orientation, counterclockwise, in degrees. */
+android/java/nsh/scanner/ScannerCamera.java	/** The element holds a frame. */
+android/java/nsh/scanner/ScannerCamera.java	/** The element is gone: the camera closes and its thread ends. UI thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** The element lights the torch, or puts it out: while the camera runs, if it has one. UI thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** The element runs the camera, or stops it. UI thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** The element scans with the front camera, or the back one: an open camera opens again, the other. UI thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** The element scans with the front camera. */
+android/java/nsh/scanner/ScannerCamera.java	/** The element zooms in {@code ratio} times, 1 not at all: as far as the camera goes. UI thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** The first camera facing {@code lens} ({@code LENS_FACING_BACK}, {@code LENS_FACING_FRONT}), if there is one. */
+android/java/nsh/scanner/ScannerCamera.java	/** The focus areas and exposure areas the open camera takes, and whether it focuses once on request. */
+android/java/nsh/scanner/ScannerCamera.java	/** The focus the camera keeps on its own. */
+android/java/nsh/scanner/ScannerCamera.java	/** The frame held, as the camera stores it; drawn by {@link #still}. */
+android/java/nsh/scanner/ScannerCamera.java	/** The long side over the short one. */
+android/java/nsh/scanner/ScannerCamera.java	/** The longest side of the frames read: codes a sixth of the view wide still read, and fast. */
+android/java/nsh/scanner/ScannerCamera.java	/** The longest side of the preview. */
+android/java/nsh/scanner/ScannerCamera.java	/** The middle of the sensor's {@code active} pixels a zoom of {@code ratio} shows. */
+android/java/nsh/scanner/ScannerCamera.java	/** The open camera has a torch, and zooms this far. */
+android/java/nsh/scanner/ScannerCamera.java	/** The open camera is the front one: its preview is a mirror image. */
+android/java/nsh/scanner/ScannerCamera.java	/** The open camera's sensor pixels, and whether it zooms by ratio (API 30) rather than by cropping. */
+android/java/nsh/scanner/ScannerCamera.java	/** The open camera's session and its preview request, once configured. */
+android/java/nsh/scanner/ScannerCamera.java	/** The preview showed a frame of the camera opened last: the element was told it is ready. */
+android/java/nsh/scanner/ScannerCamera.java	/** The preview's request as the controls set it, once configured. */
+android/java/nsh/scanner/ScannerCamera.java	/** The preview, and over it the frame held. */
+android/java/nsh/scanner/ScannerCamera.java	/** The side of the area a tap focuses on, as a part of the shorter side of what the camera shows. */
+android/java/nsh/scanner/ScannerCamera.java	/** The size of the frames read. */
+android/java/nsh/scanner/ScannerCamera.java	/** The torch or the zoom changed: the preview runs with them. Camera thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** The torch the element wants, and the zoom. */
+android/java/nsh/scanner/ScannerCamera.java	/** The user answered the camera's permission prompt. Any thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** The view holds a frame: no repeating request. */
+android/java/nsh/scanner/ScannerCamera.java	/** The view that fills the element. */
+android/java/nsh/scanner/ScannerCamera.java	/** The zoom used for {@code wanted}: from 1 to {@code most}, 1 for what is not a number. */
+android/java/nsh/scanner/ScannerCamera.java	/** Where the touch that may be a tap went down, in the view's pixels; NaN while none is. */
+android/java/nsh/scanner/ScannerCamera.java	/** Whether a tap on the view focuses there. UI thread. */
+android/java/nsh/scanner/ScannerCamera.java	/** Whether the camera's thread was last told to open the camera. */
+android/java/nsh/scanner/ScannerCamera.java	// --- Choices ----------------------------------------------------------------------------------------------
+android/java/nsh/scanner/ScannerCamera.java	// --- The camera (its thread) ------------------------------------------------------------------------------
+android/java/nsh/scanner/ScannerCamera.java	// --- The view ---------------------------------------------------------------------------------------------
+android/java/nsh/scanner/ScannerCamera.java	// Closed with the device.
+android/java/nsh/scanner/ScannerCamera.java	// Drawn pixel for pixel, whatever the display's density.
+android/java/nsh/scanner/ScannerCamera.java	// Frames in flight while held land under the frame held: only a frame that shows counts.
+android/java/nsh/scanner/ScannerCamera.java	// No pair: the smallest frame, previewed at its own size.
+android/java/nsh/scanner/ScannerCamera.java	// Opened paused (back from the background): nothing runs, the frame held shows.
+android/java/nsh/scanner/ScannerCamera.java	// Released after the camera stopped drawing into it, on the camera's thread; at once when that thread
+android/java/nsh/scanner/ScannerCamera.java	// The UI thread's.
+android/java/nsh/scanner/ScannerCamera.java	// The camera thread's.
+android/java/nsh/scanner/ScannerCamera.java	// The captures in flight after a stop: Rust holds a frame read before.
+android/java/nsh/scanner/ScannerCamera.java	// The element is the accessible one: it carries the app's label.
+android/java/nsh/scanner/ScannerCamera.java	// The frame held, drawn as the preview shows the camera's frames (placeStill).
+android/java/nsh/scanner/ScannerCamera.java	// The list form is the one API 26 has.
+android/java/nsh/scanner/ScannerCamera.java	// The other camera may be there when this one was not.
+android/java/nsh/scanner/ScannerCamera.java	// The regions are in the sensor's pixels as the zoom shows them: the whole array when zooming by ratio,
+android/java/nsh/scanner/ScannerCamera.java	// The repeating request below starts the camera's own focus all the same.
+android/java/nsh/scanner/ScannerCamera.java	// Written on one thread, read on the other.
+android/java/nsh/scanner/ScannerCamera.java	// ended with the element.
+android/java/nsh/scanner/ScannerCamera.java	// the crop otherwise.

@@ -1,14 +1,7 @@
-/*
- * Rust's native methods of nsh.scanner.ScannerCamera, as the tests have
- * them: what each call of `frame` and `viewChanged` carried, the last one
- * kept for nsh.scanner.test.Natives to read. JNI binds them by name, since
- * no Rust registers them in the tests' app.
- */
 #include <jni.h>
 #include <pthread.h>
 #include <string.h>
 
-/* Natives.Frame's fields, in its order. */
 enum {
     FRAME_COUNT,
     FRAME_WIDTH,
@@ -26,14 +19,12 @@ enum {
     FRAME_FIELDS
 };
 
-/* Natives.ViewChange's fields, in its order. */
 enum { VIEW_COUNT, VIEW_ROTATION, VIEW_WIDTH, VIEW_HEIGHT, VIEW_FIELDS };
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static double frame_values[FRAME_FIELDS];
 static double view_values[VIEW_FIELDS];
 
-/* The bytes of a direct buffer, as Rust reads them; -1 when it is not one. */
 static double capacity(JNIEnv *env, jobject buffer) {
     if (buffer == NULL || (*env)->GetDirectBufferAddress(env, buffer) == NULL) return -1;
     return (double)(*env)->GetDirectBufferCapacity(env, buffer);

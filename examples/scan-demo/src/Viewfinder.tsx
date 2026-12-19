@@ -14,19 +14,12 @@ import {
 } from "./scan";
 import { Button, duration, Icon, IconButton, IconToggle, motion, Segmented, toast, transition } from "./ui";
 
-/**
- * How long the camera runs on after the first code is read before it holds its frame (ms): the other codes the user
- * is framing come in meanwhile, and the frame held is the newest with codes.
- */
 const SETTLE = 300;
 
-/** How long the highlights of a code just read show before the result sheet opens (ms). */
 const HIGHLIGHT_HOLD = 500;
 
-/** How long the codes the user turned down are not taken again (ms): the camera tells those still in view anew. */
 const DECLINED_HOLD = 2000;
 
-/** How far apart the markers of the codes to choose come in, in reading order (ms). */
 const MARKER_STAGGER = 40;
 
 type CameraProblem = "busy" | "failed";
@@ -36,34 +29,19 @@ const problems: Record<CameraProblem, { title: string; description: string }> = 
   failed: { title: "Camera stopped", description: "Something went wrong with the camera. Try again." },
 };
 
-/**
- * The live camera with its scan frame. Reading a code holds the camera's frame a moment later (`SETTLE`) until the
- * result sheet closes, highlights the code in the held frame, then opens the sheet with it; several codes in the held
- * frame are marked for the user to choose one, or cancel, and closing the sheet of the code chosen brings the choice
- * back ("Scan Again" goes live). What is drawn over the held frame moves with it when the phone turns. The torch, the
- * zoom and the switch to the other camera show as the camera has them (`onReady`). The camera's failures show over it;
- * the ones only the screen can answer (access refused, no camera) go to `onDenied` and `onUnavailable`.
- */
 export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => void }) {
   const cameraOn = signal(true);
-  /** The camera's picture showed: the scan frame comes in with it. */
   const ready = signal(false);
   const problem = signal<CameraProblem | null>(null);
-  /** The torch is asked for; `canLight`: the camera running has one. */
   const light = signal(false);
   const canLight = signal(false);
-  /** The zoom asked for, one of `zooms`: those the camera running goes to. */
   const zoom = signal(1);
   const zooms = signal([1]);
-  /** The front camera is asked for; `hasFront`: the device may have one (until it says it has none). */
   const front = signal(false);
   const hasFront = signal(true);
   const sheetOpen = signal(false);
-  /** The camera holds the frame a code was read in, from the read until the sheet closes. */
   const held = signal(false);
-  /** The codes read, for the sheet when the held frame shows none (they moved out of the frame). */
   let read: DetectedBarcode[] = [];
-  /** The camera runs on after a code was read, until it holds its frame. */
   let settle: number | undefined;
   cleanup(() => clearTimeout(settle));
   const hits = signal<DetectedBarcode[]>([]);
@@ -71,18 +49,12 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   const hitsLayer = createMotion();
   let reveal: number | undefined;
   cleanup(() => clearTimeout(reveal));
-  /** The codes of the held frame the user chooses among; none while not choosing. */
   const picks = signal<DetectedBarcode[]>([]);
   const picker = createMotion();
-  /** A choice was taken: its markers are leaving. */
   let settling = false;
-  /** The markers leaving after a choice, until they are gone. */
   let leaving = Promise.resolve();
-  /** The sheet shows a code chosen among several: closing it brings the choice back. */
   let chose = false;
-  /** The codes of the held frame, where it shows them now, for the choice to come back with. */
   let heldCodes: DetectedBarcode[] = [];
-  /** The codes the user turned down, by key, with when they may be taken again (ms since the epoch). */
   const declined = new Map<string, number>();
   const wanted = (codes: DetectedBarcode[]) => {
     const now = Date.now();
@@ -116,8 +88,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     settle = setTimeout(hold, SETTLE);
   };
 
-  // Highlighted where the held frame shows it; several are marked to choose from. A held frame showing none gets no
-  // highlight (the codes read may have moved anywhere since): the sheet opens at once.
   const onPaused = (event: { codes: DetectedBarcode[] }) => {
     if (!held() || sheetOpen()) return;
     const codes = wanted(event.codes);
@@ -135,7 +105,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     reveal = setTimeout(() => void showResults(codes), HIGHLIGHT_HOLD);
   };
 
-  // The phone turned while held: the frame turns with it, and what is drawn over it moves to its codes' new places.
   const onPausedLayout = (event: { codes: DetectedBarcode[] }) => {
     if (!held()) return;
     const codes = wanted(event.codes);
@@ -145,7 +114,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     else if (hits().length > 0) hits.set(codes);
   };
 
-  // The sheet opens with the code chosen while the markers leave.
   const choose = (code: DetectedBarcode) => {
     if (settling) return;
     settling = true;
@@ -160,8 +128,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     })();
   };
 
-  // Closing the sheet of a code chosen among several brings the choice back, over the same held frame; else the
-  // camera goes on.
   const dismiss = async () => {
     sheetOpen.set(false);
     if (!chose) {
@@ -181,7 +147,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     held.set(false);
   };
 
-  // The camera goes on once the markers left, with the codes turned down left alone a while.
   const cancel = async () => {
     if (settling) return;
     settling = true;
@@ -194,14 +159,12 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     held.set(false);
   };
 
-  // Android's back cancels a choice (the sheet, a modal, takes it first while open).
   BackHandler.on("press", () => {
     if (picks().length === 0) return false;
     void cancel();
     return true;
   });
 
-  // Each camera start tells what this camera has; a zoom it does not go to falls back to the most it does.
   const onReady = (event: { torch: boolean; maxZoom: number }) => {
     const stops = zoomStops(event.maxZoom);
     canLight.set(event.torch);
@@ -210,7 +173,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     ready.set(true);
   };
 
-  // The other camera starts; the torch goes off with the camera it lit.
   const flip = () => {
     light.set(false);
     front.set(!front());
@@ -219,7 +181,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   const onError = (event: { code: string }) => {
     clearTimeout(settle);
     settle = undefined;
-    // No front camera: the back one starts again, and the switch goes.
     if (event.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" && front()) {
       front.set(false);
       hasFront.set(false);
@@ -231,7 +192,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     else problem.set(event.code === "EBUSY" ? "busy" : "failed");
   };
 
-  // The camera starts again when `active` goes from false to true.
   const retry = () => {
     problem.set(null);
     picks.set([]);
@@ -242,7 +202,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
 
   return (
     <View class="flex-1 bg-camera">
-      {/* The frame is centered in what the system's insets leave, with room for the hint above and below it. */}
       <ScannerView
         class="absolute inset-0 items-center justify-center pb-[calc(env(safe-area-inset-bottom)+56px)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[calc(env(safe-area-inset-top)+56px)]"
         active={cameraOn()}
@@ -293,12 +252,6 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   );
 }
 
-/**
- * The scan frame: what the camera reads, with the scrim outside it, its corner brackets and the hint under it, which
- * come in once the camera's picture shows (`ready`); the part read is the frame's from the start. Portrait gets a
- * square across most of the width; landscape a frame as tall as the room and up to 1.5 times as wide, which barcodes
- * fill better.
- */
 function Reticle(props: { ready: boolean; choosing: boolean }) {
   const scrim = createMotion();
   effect(() => {
@@ -318,11 +271,9 @@ function Reticle(props: { ready: boolean; choosing: boolean }) {
   );
 }
 
-/** The scan frame's corner brackets and the hint under it, arriving as they mount. */
 function FrameMarks(props: { choosing: boolean }) {
   const brackets = createMotion({ enter: motion.settle() });
   const hint = createMotion({ enter: motion.rise(duration.fast) });
-  // The hint says what to do now: its new text rises in.
   let first = true;
   effect(() => {
     void props.choosing;
@@ -349,7 +300,6 @@ function FrameMarks(props: { choosing: boolean }) {
   );
 }
 
-/** A code just read, outlined where the camera saw it. */
 function Highlight(props: { code: () => DetectedBarcode }) {
   const appear = createMotion({ enter: motion.pop() });
   const box = () => highlightBox(props.code());
@@ -361,7 +311,6 @@ function Highlight(props: { code: () => DetectedBarcode }) {
   );
 }
 
-/** A code of the held frame to choose, marked at its center: the press opens it. */
 function Marker(props: { spot: MarkerSpot; delay: number; onPress: () => void }) {
   const appear = createMotion({ enter: motion.pop(props.delay) });
   return (
@@ -386,13 +335,6 @@ function Marker(props: { spot: MarkerSpot; delay: number; onPress: () => void })
   );
 }
 
-/**
- * The camera's controls: in a row along the bottom in portrait, a column along the trailing edge in landscape, out of
- * the scan frame's way. The torch (`light`: on or off, `null` on a camera without one) leads, the zoom stops sit in
- * the middle when there are several, and the switch to the other camera (`front`: which one runs, `null` on a device
- * with no front camera) trails; each keeps its lane when another is missing. They arrive with the scan frame and step
- * aside while the frame is held (`hidden`), when nothing they change would show.
- */
 function CameraControls(props: {
   hidden: boolean;
   light: boolean | null;
@@ -447,7 +389,6 @@ function CameraControls(props: {
   );
 }
 
-/** Leaves the choice, in the view's top-left corner, above the scan frame. */
 function CancelChoice(props: { delay: number; onPress: () => void }) {
   const appear = createMotion({ enter: motion.pop(props.delay) });
   return (
@@ -460,7 +401,6 @@ function CancelChoice(props: { delay: number; onPress: () => void }) {
   );
 }
 
-/** What went wrong with the camera, over it, with the way to try again. */
 function Notice(props: { kind: CameraProblem; onRetry: () => void }) {
   const arrive = createMotion({ enter: motion.rise() });
   const retry = async () => {

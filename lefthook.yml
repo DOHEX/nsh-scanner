@@ -6,3 +6,6 @@ pre-commit:
     fmt:
       glob: "*.rs"
       run: cargo fmt --check
+    comments:
+      glob: "*.{rs,java,c,ts,tsx,sh,xml,ratchet}"
+      run: cargo test --locked --test comments -q

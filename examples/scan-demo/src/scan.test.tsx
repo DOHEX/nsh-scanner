@@ -2,10 +2,8 @@ import type { BarcodeFormat, DetectedBarcode } from "nsh-scanner";
 import { expect, test } from "nsh/test";
 import { codeLabel, MARKER_SPACING, markerSpots } from "./scan";
 
-/** A code `size` points square at (`x`, `y`). */
 const code = (rawValue: string, x: number, y: number, size = 60, format: BarcodeFormat = "qr_code"): DetectedBarcode => ({
   rawValue,
-  // The text's bytes: these are ASCII.
   bytes: Uint8Array.from(rawValue, (c) => c.charCodeAt(0)),
   format,
   gs1: false,
@@ -34,10 +32,8 @@ test("codes apart are marked at their centers, in reading order", () => {
 });
 
 test("markers of codes close together are pushed apart until their targets do not touch", () => {
-  // Small codes side by side, and the most a frame reads (four 2D codes and a linear one) on top of each other.
   const side = markerSpots([code("a", 100, 100, 30), code("b", 120, 100, 30)]);
   expect(closest(side)).toBeGreaterThanOrEqual(MARKER_SPACING);
-  // Pushed along the line between them, so they stay in their order and row.
   expect(side.map((spot) => spot.code.rawValue)).toEqual(["a", "b"]);
   expect(side[0].y).toBe(side[1].y);
   const stacked = markerSpots(["a", "b", "c", "d", "e"].map((value) => code(value, 200, 200)));
