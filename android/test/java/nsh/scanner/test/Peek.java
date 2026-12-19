@@ -4,10 +4,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
-/**
- * The private fields and methods of the class under test, by name: the tests read and set its state as its threads
- * would, without a way in that the library itself would carry.
- */
 final class Peek {
     private Peek() {}
 
@@ -27,10 +23,6 @@ final class Peek {
         }
     }
 
-    /**
-     * Calls the method {@code name} that takes {@code args.length} arguments, of {@code target}, or a static one of
-     * {@code target} when it is a {@link Class}. What the method throws comes out as it is, wrapped when checked.
-     */
     static Object call(Object target, String name, Object... args) {
         Class<?> type = target instanceof Class ? (Class<?>) target : target.getClass();
         Object receiver = target instanceof Class ? null : target;

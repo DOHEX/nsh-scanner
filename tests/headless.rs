@@ -1,8 +1,3 @@
-//! The scanner's view headless, in an engine with a Rust root: what its
-//! element sends the camera's native view, the camera's codes and errors
-//! coming back as the view's events, and what the view is where there is
-//! no camera.
-
 use std::{
     sync::mpsc::{Receiver, Sender, channel},
     time::Duration,
@@ -34,14 +29,12 @@ fn environment(os: Os, lifecycle: Lifecycle) -> Environment {
     }
 }
 
-/// A phone's screen held upright, in points; turned, the two swap.
 const PORTRAIT: (f32, f32) = (400.0, 800.0);
 
 fn size((width, height): (f32, f32)) -> Size<Points> {
     Size::new(px(width), px(height))
 }
 
-/// Runs `root` on a phone of `os` held upright, in the foreground.
 fn start(root: Root, os: Os) -> (Engine, Receiver<MountBatch>) {
     let (tx, rx) = channel();
     let config = EngineConfig {
@@ -53,7 +46,6 @@ fn start(root: Root, os: Os) -> (Engine, Receiver<MountBatch>) {
     (engine, rx)
 }
 
-/// The batches until `done` holds for one (or nothing came for 500ms).
 fn until(rx: &Receiver<MountBatch>, mut done: impl FnMut(&MountBatch) -> bool) -> Vec<MountBatch> {
     let mut batches = Vec::new();
     while let Ok(batch) = rx.recv_timeout(Duration::from_millis(500)) {
@@ -66,7 +58,6 @@ fn until(rx: &Receiver<MountBatch>, mut done: impl FnMut(&MountBatch) -> bool) -
     batches
 }
 
-/// Whether `batch` shows the text `wanted`.
 fn shows(batch: &MountBatch, wanted: &str) -> bool {
     batch
         .items
@@ -74,9 +65,6 @@ fn shows(batch: &MountBatch, wanted: &str) -> bool {
         .any(|item| matches!(item, MountItem::Text { text, .. } if text.text == wanted))
 }
 
-/// The ids of the scanner's native views mounted in `batches`.
-/// The native component of `ScannerView` on Android, as the crate names
-/// it; not a part of its API.
 const VIEW_COMPONENT: &str = "nsh-scanner/view";
 
 fn cameras(batches: &[MountBatch]) -> Vec<u32> {
@@ -90,7 +78,6 @@ fn cameras(batches: &[MountBatch]) -> Vec<u32> {
         .collect()
 }
 
-/// The value the prop `key` of element `id` last took in `batches`.
 fn prop(batches: &[MountBatch], id: u32, key: &str) -> Option<Value> {
     batches
         .iter()
@@ -104,12 +91,10 @@ fn prop(batches: &[MountBatch], id: u32, key: &str) -> Option<Value> {
         .and_then(|(_, value)| value.clone())
 }
 
-/// Whether a batch of `batches` changed prop `key` of element `id`.
 fn sent(batch: &MountBatch, id: u32, key: &str) -> bool {
     prop(std::slice::from_ref(batch), id, key).is_some()
 }
 
-/// Whether `json` is the region `wanted` (`[x, y, width, height]`).
 fn is_region(json: Option<&Value>, wanted: [f64; 4]) -> bool {
     json.is_some_and(|region| {
         ["x", "y", "width", "height"]
@@ -123,7 +108,6 @@ fn is_region(json: Option<&Value>, wanted: [f64; 4]) -> bool {
     })
 }
 
-/// The batches until the camera `id` reads `wanted` of its view.
 fn until_region(rx: &Receiver<MountBatch>, id: u32, wanted: [f64; 4]) -> Vec<MountBatch> {
     until(rx, |batch| {
         is_region(
@@ -133,7 +117,6 @@ fn until_region(rx: &Receiver<MountBatch>, id: u32, wanted: [f64; 4]) -> Vec<Mou
     })
 }
 
-/// The frames views took in `batches`, as `[x, y, width, height]`.
 fn frames(batches: &[MountBatch]) -> Vec<[f32; 4]> {
     batches
         .iter()
@@ -150,7 +133,6 @@ fn frames(batches: &[MountBatch]) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The camera's native view emitting `name` with `data`.
 fn native_event(engine: &Engine, id: u32, name: &str, data: Value) {
     engine.control().dispatch_event(
         id,
@@ -162,10 +144,6 @@ fn native_event(engine: &Engine, id: u32, name: &str, data: Value) {
     );
 }
 
-/// A scan screen: it scans QR and EAN-13 codes in a square frame, masked
-/// around, at the top of a box centered in the camera's view (the frame
-/// is not the view's child), shows what it heard, and stops the camera at
-/// the first code.
 #[component]
 fn ScanScreen() -> impl IntoElement {
     let active = signal(true);
@@ -208,8 +186,6 @@ fn ScanScreen() -> impl IntoElement {
         .child(text(move || heard.get()).absolute().bottom(px(0.0)))
 }
 
-/// A camera that holds its frame at the first code, and shows the codes
-/// in the held frame, and where they moved to.
 #[component]
 fn HoldAtScan() -> impl IntoElement {
     let paused = signal(false);
@@ -235,8 +211,6 @@ fn HoldAtScan() -> impl IntoElement {
         .child(text(move || heard.get()))
 }
 
-/// A camera whose frame gets its mask and its hint together, at the
-/// first code: as an app brings them in once the camera is ready.
 #[component]
 fn MaskAtScan() -> impl IntoElement {
     let on = signal(false);
@@ -254,7 +228,6 @@ fn MaskAtScan() -> impl IntoElement {
         )
 }
 
-/// A camera with a scan frame until the first code, then without one.
 #[component]
 fn FrameUntilScan() -> impl IntoElement {
     let framed = signal(true);
@@ -274,9 +247,6 @@ fn FrameUntilScan() -> impl IntoElement {
         ))
 }
 
-/// A camera whose controls the app sets once it is ready, from what the
-/// camera says it can do: the torch on if it has one, zoomed in to 2.5 or
-/// as far as it goes, the front camera, no focus on tap.
 #[component]
 fn Controls() -> impl IntoElement {
     let torch = signal(false);
@@ -311,9 +281,6 @@ fn Controls() -> impl IntoElement {
         .child(text(move || heard.get()).absolute().bottom(px(0.0)))
 }
 
-/// The torch, the zoom, the camera and the focus on tap reach the camera
-/// as props; its `ready` tells the app whether it has a torch and how far
-/// it zooms, 1 when it does not say.
 #[test]
 fn the_cameras_controls_reach_it_and_ready_tells_what_it_can_do() {
     let (engine, rx) = start(Root::of::<Controls>(), Os::Android);
@@ -337,7 +304,6 @@ fn the_cameras_controls_reach_it_and_ready_tells_what_it_can_do() {
     assert_eq!(prop(&set, camera, "facing"), Some(json!("front")));
     assert_eq!(prop(&set, camera, "tapToFocus"), Some(json!(false)));
 
-    // A camera that says nothing: no torch, no zoom.
     native_event(&engine, camera, "ready", json!({}));
     let set = until(&rx, |batch| sent(batch, camera, "zoom"));
     assert!(set.iter().any(|b| shows(b, "Ready false 1")));
@@ -345,10 +311,6 @@ fn the_cameras_controls_reach_it_and_ready_tells_what_it_can_do() {
     assert_eq!(prop(&set, camera, "torch"), Some(json!(false)));
 }
 
-/// On Android and iOS the view is the camera: its formats and the place of its
-/// scan area reach the camera, its preview's first frame comes back as
-/// `onReady`, a code the camera reads as `onScan`, placed in the view,
-/// and the app stopping at it stops the camera.
 #[test]
 fn on_mobile_the_view_is_the_camera_and_reports_the_codes_it_reads() {
     for os in [Os::Android, Os::Ios] {
@@ -367,7 +329,6 @@ fn scans_on(os: Os) {
         prop(&mounted, camera, "formats"),
         Some(json!(["qr_code", "ean_13"]))
     );
-    // The box is centered in the view, the frame at the top of the box.
     let wanted = [0.1, 0.25, 0.8, 0.4];
     let placed = until_region(&rx, camera, wanted);
     assert!(is_region(
@@ -405,10 +366,6 @@ fn scans_on(os: Os) {
     assert_eq!(prop(&heard, camera, "running"), Some(json!(false)));
 }
 
-/// The scan area is read where it is laid out: when the phone turns, the
-/// view's new shape moves the frame in it (the frame's own place in its
-/// parent stays) and the camera reads the frame's new place; with no
-/// frame any more, the camera reads the whole view.
 #[test]
 fn the_area_read_follows_the_frame() {
     let (engine, rx) = start(Root::of::<FrameUntilScan>(), Os::Android);
@@ -447,11 +404,6 @@ fn the_area_read_follows_the_frame() {
     ));
 }
 
-/// The mask covers the view around the scan area: four views beside the
-/// area's sides, reaching the view's longer side out from it, the top and
-/// bottom ones across the whole width and the side ones as high as the
-/// area, so none overlap. It is the app's look, so it shows where there is
-/// no camera too; without `maskClass` there is none.
 #[test]
 fn the_mask_covers_the_view_around_the_area() {
     for os in [Os::Android, Os::MacOs] {
@@ -473,8 +425,6 @@ fn the_mask_covers_the_view_around_the_area() {
     assert!(!laid.iter().any(|frame| frame[2] >= PORTRAIT.1), "{laid:?}");
 }
 
-/// The mask is under the area's children, also when both come in at once:
-/// nothing lands over the hint.
 #[test]
 fn a_mask_coming_with_the_areas_children_stays_under_them() {
     let (engine, rx) = start(Root::of::<MaskAtScan>(), Os::Android);
@@ -512,9 +462,6 @@ fn a_mask_coming_with_the_areas_children_stays_under_them() {
     assert_eq!(last, Some(hint), "a view landed over the hint");
 }
 
-/// The app pausing the view reaches the camera, and the codes of the
-/// frame it holds come back as `onPaused`, none perhaps; placed anew after
-/// the view turned, as `onPausedLayout`.
 #[test]
 fn a_paused_view_tells_the_codes_of_the_frame_it_holds() {
     let (engine, rx) = start(Root::of::<HoldAtScan>(), Os::Android);
@@ -551,10 +498,6 @@ fn a_paused_view_tells_the_codes_of_the_frame_it_holds() {
     );
 }
 
-/// `paused` and the camera's running are apart: a paused view stays
-/// paused while the camera stops in the background and runs again after,
-/// and the codes of the frame it holds reach the app while the camera is
-/// stopped.
 #[test]
 fn a_paused_view_stays_paused_while_the_camera_stops() {
     let (engine, rx) = start(Root::of::<HoldAtScan>(), Os::Android);
@@ -589,8 +532,6 @@ fn a_paused_view_stays_paused_while_the_camera_stops() {
     }
 }
 
-/// The camera stops while the app is in the background, not while the
-/// system only shows something over it, and runs again when it is back.
 #[test]
 fn the_camera_stops_in_the_background_and_runs_again_after() {
     let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
@@ -614,7 +555,6 @@ fn the_camera_stops_in_the_background_and_runs_again_after() {
     }
 }
 
-/// The camera's errors reach `onError` with their code.
 #[test]
 fn the_cameras_errors_reach_on_error() {
     let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
@@ -630,8 +570,6 @@ fn the_cameras_errors_reach_on_error() {
     assert!(heard.iter().any(|batch| shows(batch, "Error EBUSY")));
 }
 
-/// Where there is no camera to scan with, the view makes no camera and
-/// reports it unavailable.
 #[test]
 fn without_a_camera_the_view_reports_it_unavailable() {
     for os in [Os::MacOs, Os::Windows, Os::Linux, Os::Web] {
@@ -649,8 +587,6 @@ fn without_a_camera_the_view_reports_it_unavailable() {
     }
 }
 
-/// TSX imports the view and the module from `nsh-scanner`, typed, and the
-/// camera's native view is the crate's own: names under `nsh/` are NSH's.
 #[test]
 fn tsx_gets_the_scanner_with_its_props_and_types() {
     let registry = nsh_scanner::__nsh_native_module();
@@ -695,7 +631,6 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         assert!(declared.contains(wanted), "no {wanted} in\n{declared}");
     }
     assert!(!declared.contains("scanArea?:"), "{declared}");
-    // The names TS has are those the camera's native view reads.
     for format in [
         BarcodeFormat::QrCode,
         BarcodeFormat::Code128,

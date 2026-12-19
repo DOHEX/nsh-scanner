@@ -1,24 +1,14 @@
-//! How iOS's camera frames stand, and how UIKit draws the picture of one:
-//! the arithmetic of `ios.rs`, apart from AVFoundation so that it is
-//! tested on every host.
-
 use crate::image::Rotation;
 
-/// Which way the interface stands (UIKit's `UIInterfaceOrientation`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Interface {
     Portrait,
     PortraitUpsideDown,
-    /// The home button (or the bottom) on the left: the phone's top to the
-    /// right.
     LandscapeLeft,
-    /// The home button on the right: the phone's top to the left.
     LandscapeRight,
 }
 
 impl Interface {
-    /// UIKit's raw value; portrait for one UIKit adds later, or
-    /// `Unknown`.
     pub(crate) fn from_raw(raw: isize) -> Self {
         match raw {
             2 => Self::PortraitUpsideDown,
@@ -28,8 +18,6 @@ impl Interface {
         }
     }
 
-    /// AVFoundation's `AVCaptureVideoOrientation` for it, whose values
-    /// are UIKit's: a preview stands upright in it.
     pub(crate) fn video_orientation(self) -> isize {
         match self {
             Self::Portrait => 1,
@@ -40,11 +28,6 @@ impl Interface {
     }
 }
 
-/// The turn that stands a frame upright in `interface`, the frames coming
-/// upright for the phone held upright and unmirrored. A phone turned a
-/// quarter counterclockwise (`LandscapeRight`) turns the back camera's
-/// picture a quarter clockwise, so it turns back counterclockwise; the
-/// front camera looks the other way, so its picture turns the other way.
 pub(crate) fn rotation(interface: Interface, front: bool) -> Rotation {
     match (interface, front) {
         (Interface::Portrait, _) => Rotation::Upright,
@@ -58,9 +41,6 @@ pub(crate) fn rotation(interface: Interface, front: bool) -> Rotation {
     }
 }
 
-/// UIKit's `UIImageOrientation` (raw) that draws a picture stored as the
-/// frames are the way the view shows frames: turned by `rotation`, then
-/// left for right if `mirrored`.
 pub(crate) fn image_orientation(rotation: Rotation, mirrored: bool) -> isize {
     const UP: isize = 0;
     const DOWN: isize = 1;
@@ -76,15 +56,12 @@ pub(crate) fn image_orientation(rotation: Rotation, mirrored: bool) -> isize {
         (Rotation::Clockwise180, false) => DOWN,
         (Rotation::Clockwise270, false) => LEFT,
         (Rotation::Upright, true) => UP_MIRRORED,
-        // A quarter clockwise, then mirrored: the picture transposed.
         (Rotation::Clockwise90, true) => LEFT_MIRRORED,
         (Rotation::Clockwise180, true) => DOWN_MIRRORED,
         (Rotation::Clockwise270, true) => RIGHT_MIRRORED,
     }
 }
 
-/// The zoom used for `wanted`: from 1 to `most`, 1 for what is not a
-/// number.
 pub(crate) fn zoom_of(wanted: f64, most: f64) -> f64 {
     if wanted.is_nan() {
         return 1.0;
@@ -97,20 +74,16 @@ mod tests {
     use super::*;
     use crate::geometry::{Point, turned};
 
-    /// Where UIKit draws pixel (`x`, `y`) of a picture `w` × `h` stored
-    /// in `orientation`, by the EXIF orientation each one is (Apple's
-    /// `UIImageOrientation` documentation): written apart from
-    /// `image_orientation`, to check it.
     fn drawn(orientation: isize, (x, y): (f32, f32), (w, h): (f32, f32)) -> (f32, f32) {
         match orientation {
-            0 => (x, y),         // EXIF 1
-            4 => (w - x, y),     // EXIF 2, flipped left for right
-            1 => (w - x, h - y), // EXIF 3, a half turn
-            5 => (x, h - y),     // EXIF 4, flipped top for bottom
-            6 => (y, x),         // EXIF 5, transposed
-            3 => (h - y, x),     // EXIF 6, a quarter clockwise
-            7 => (h - y, w - x), // EXIF 7, transversed
-            2 => (y, w - x),     // EXIF 8, a quarter counterclockwise
+            0 => (x, y),
+            4 => (w - x, y),
+            1 => (w - x, h - y),
+            5 => (x, h - y),
+            6 => (y, x),
+            3 => (h - y, x),
+            7 => (h - y, w - x),
+            2 => (y, w - x),
             _ => unreachable!("not a UIImageOrientation: {orientation}"),
         }
     }

@@ -2,11 +2,6 @@ import { Toggle } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
 import { transition } from "./motion";
 
-/**
- * A round on/off control over the camera, shown by its glyph alone (48dp), named by `label` for screen readers, which
- * also hear whether it is on. On, it fills with the camera's foreground and its glyph turns dark; pressing scales it to
- * the theme's `press-scale-icon`. The caller picks the glyph for each state and places it, never colors it.
- */
 export function IconToggle(props: {
   icon: IconName;
   label: string;

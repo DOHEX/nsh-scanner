@@ -1,5 +1,3 @@
-//! [`BarcodeFormat`]: the symbologies the decoder reads.
-
 use nsh_core::prelude::*;
 
 /// A barcode symbology, named as the web's `BarcodeDetector` names it
@@ -55,7 +53,6 @@ pub enum BarcodeFormat {
     UpcE,
 }
 
-/// Each format with its name, as the `#[prop(rename)]`s above name it.
 const NAMES: [(BarcodeFormat, &str); 13] = [
     (BarcodeFormat::Aztec, "aztec"),
     (BarcodeFormat::Code128, "code_128"),
@@ -134,7 +131,6 @@ impl BarcodeFormat {
         )
     }
 
-    /// The format as rxing names it.
     pub(crate) fn to_rxing(self) -> rxing::BarcodeFormat {
         use rxing::BarcodeFormat as R;
         match self {
@@ -154,8 +150,6 @@ impl BarcodeFormat {
         }
     }
 
-    /// The format of an rxing result; `None` for one this crate does not
-    /// offer.
     pub(crate) fn from_rxing(format: &rxing::BarcodeFormat) -> Option<Self> {
         use rxing::BarcodeFormat as R;
         Some(match format {

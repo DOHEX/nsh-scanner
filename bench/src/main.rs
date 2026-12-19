@@ -1,34 +1,3 @@
-//! How many codes nsh-scanner's decoder (rxing) reads in sets of photos,
-//! format by format, and in how long; beside zxing-cpp's, with the
-//! `zxing-cpp` feature (ADR 0015).
-//!
-//! Each argument is a directory of sets, a directory per set named for its
-//! format (`qrcode-2`, `ean13-1`), as zxing-cpp's `test/samples` and
-//! ZXing's `core/src/test/resources/blackbox` lay them out:
-//!
-//! ```sh
-//! cd bench
-//! cargo run --release -- <zxing-cpp>/test/samples <zxing>/core/src/test/resources/blackbox
-//! cargo run --release --features zxing-cpp -- <dirs>   # needs CMake and a C++ compiler
-//! ```
-//!
-//! An image's codes are in a file beside it, as zxing-cpp's test runner
-//! reads them: `name.toml` (`Format`, and `TextPlain`, `TextEscaped` or
-//! `TextHex` for each `[[symbol]]`), else `name.txt` (the text), else
-//! `name.bin` (ZXing's: the text, a character for each byte), each looked
-//! for after cutting the name at its last `-`, `_` or `!` too. Sets named
-//! `none-*` or `falsepositives-*` hold no code: what is read there is
-//! read wrongly. `multi-*` sets are read for every format.
-//!
-//! The images are read upright, as a camera's frames are: `Fast` as
-//! nsh-scanner reads live frames (zxing-cpp without trying harder,
-//! rotated or inverted), `Thorough` as it reads a held frame (zxing-cpp
-//! with all three).
-//!
-//! `SHOW=<format>` (or `none`, for the sets without a code) prints to
-//! stderr each image of that format where a reader missed a code or read
-//! one it does not hold. `README.md` has the results and what they mean.
-
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
@@ -39,7 +8,6 @@ use std::{
 use image::GrayImage;
 use nsh_scanner::{BarcodeFormat, Decoder, DecoderOptions, Effort, LumaImage};
 
-/// Every format nsh-scanner reads.
 const ALL: [BarcodeFormat; 13] = [
     BarcodeFormat::QrCode,
     BarcodeFormat::DataMatrix,
@@ -58,15 +26,12 @@ const ALL: [BarcodeFormat; 13] = [
 
 const EFFORTS: [Effort; 2] = [Effort::Fast, Effort::Thorough];
 
-/// A code a decoder read.
 struct Read {
     format: BarcodeFormat,
     text: String,
     bytes: Vec<u8>,
 }
 
-/// A code an image holds: its format, and what it holds where the image's
-/// file tells it.
 #[derive(Clone, Debug)]
 struct Expected {
     format: BarcodeFormat,
@@ -103,14 +68,10 @@ impl Expected {
     }
 }
 
-/// What a set holds.
 #[derive(Clone, Copy)]
 enum Kind {
-    /// Codes of one format, read for it alone.
     Codes(BarcodeFormat),
-    /// Codes of several formats, read for every format.
     Multi,
-    /// No code, read for every format.
     Nothing,
 }
 
@@ -129,15 +90,12 @@ struct Set {
     images: Vec<(PathBuf, Vec<Expected>)>,
 }
 
-/// A decoder under test.
 trait Reader {
     fn name(&self) -> &'static str;
-    /// Reads `formats` as hard as `effort` says from now on.
     fn configure(&mut self, formats: &[BarcodeFormat], effort: Effort);
     fn read(&mut self, image: &GrayImage) -> Vec<Read>;
 }
 
-/// nsh-scanner's `Decoder`.
 #[derive(Default)]
 struct Rxing(Option<Decoder>);
 
@@ -198,8 +156,6 @@ mod zxing {
         }
     }
 
-    /// The format of a code zxing-cpp read; `None` for one nsh-scanner
-    /// does not offer (Micro QR, rMQR, MicroPDF417).
     fn from_z(format: Z) -> Option<BarcodeFormat> {
         Some(match format {
             Z::QRCode | Z::QRCodeModel1 | Z::QRCodeModel2 => BarcodeFormat::QrCode,
@@ -262,13 +218,11 @@ mod zxing {
     }
 }
 
-/// What a reader did with a set, read as hard as an effort says.
 #[derive(Default, Clone, Copy)]
 struct Tally {
     images: usize,
     codes: usize,
     read: usize,
-    /// Codes read that the images do not hold: misread, or not there.
     wrong: usize,
     time: Duration,
 }
@@ -300,7 +254,6 @@ fn main() {
     #[cfg(feature = "zxing-cpp")]
     readers.push(Box::new(zxing::ZxingCpp::default()));
 
-    // (set label, kind) -> reader -> effort -> tally
     let mut tallies: Vec<(String, Kind, Vec<[Tally; 2]>)> = Vec::new();
     for root in &roots {
         for set in sets(root) {
@@ -338,7 +291,6 @@ fn main() {
     for (n, effort) in EFFORTS.into_iter().enumerate() {
         println!("\n### {effort:?}\n");
         print_header("format", &names);
-        // By format, then the sets without a code.
         let mut by_format: BTreeMap<&str, Vec<Tally>> = BTreeMap::new();
         for (_, kind, by_reader) in &tallies {
             let key = match kind {
@@ -407,8 +359,6 @@ fn print_row(label: &str, sums: &[Tally]) {
     println!("{line}");
 }
 
-/// What `reader` reads in `images`: each code an image holds is read when a
-/// code read matches it; a code read that matches none is wrong.
 fn run(reader: &mut dyn Reader, images: &[(&Path, GrayImage, &[Expected])]) -> Tally {
     let show = std::env::var("SHOW").ok();
     let mut tally = Tally::default();
@@ -447,7 +397,6 @@ fn run(reader: &mut dyn Reader, images: &[(&Path, GrayImage, &[Expected])]) -> T
     tally
 }
 
-/// The sets in `root` nsh-scanner has formats for, by name.
 fn sets(root: &Path) -> Vec<Set> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .unwrap_or_else(|e| panic!("{}: {e}", root.display()))
@@ -458,13 +407,9 @@ fn sets(root: &Path) -> Vec<Set> {
     dirs.into_iter()
         .filter_map(|dir| {
             let name = dir.file_name()?.to_string_lossy().into_owned();
-            // Codes with EAN add-ons, extended Code 39: nsh-scanner reads
-            // neither.
             if name.contains("ext") {
                 return None;
             }
-            // ZXing's Macro PDF417 set: one content in several images,
-            // its text told whole for each.
             if name == "pdf417-4" && !dir.join("!defaults.toml").exists() {
                 return None;
             }
@@ -485,7 +430,6 @@ fn sets(root: &Path) -> Vec<Set> {
                     (path, expected)
                 })
                 .collect::<Vec<_>>();
-            // ZXing's multi sets tell no codes per image.
             if matches!(kind, Kind::Multi) && images.iter().all(|(_, e)| e.is_empty()) {
                 return None;
             }
@@ -511,7 +455,6 @@ fn images(dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// The format of a set named `prefix-n`.
 fn set_format(prefix: &str) -> Option<BarcodeFormat> {
     Some(match prefix {
         "qrcode" => BarcodeFormat::QrCode,
@@ -531,7 +474,6 @@ fn set_format(prefix: &str) -> Option<BarcodeFormat> {
     })
 }
 
-/// A format as zxing-cpp's `.toml` files name it.
 fn named_format(name: &str) -> Option<BarcodeFormat> {
     Some(match name {
         "QR Code" | "QRCode" => BarcodeFormat::QrCode,
@@ -551,9 +493,6 @@ fn named_format(name: &str) -> Option<BarcodeFormat> {
     })
 }
 
-/// A `.toml` file of zxing-cpp's, which its own reader reads more loosely
-/// than TOML: control characters in strings (a GS1 code's GS) and keys
-/// without a value.
 fn read_toml(path: &Path) -> Option<toml::Table> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut strict = String::with_capacity(text.len());
@@ -582,7 +521,6 @@ fn read_toml(path: &Path) -> Option<toml::Table> {
     }
 }
 
-/// The codes the image at `path` holds, in `format` unless its file says.
 fn expected(path: &Path, format: Option<BarcodeFormat>, defaults: &toml::Table) -> Vec<Expected> {
     let Some(data) = data_file(path) else {
         return Vec::new();
@@ -654,9 +592,6 @@ fn expected(path: &Path, format: Option<BarcodeFormat>, defaults: &toml::Table) 
     }
 }
 
-/// The file telling what the image at `path` holds: `name.toml`,
-/// `name.txt` or `name.bin`, for its name and for its name cut at its last
-/// `-`, `_` or `!`, as zxing-cpp's test runner looks for it.
 fn data_file(path: &Path) -> Option<PathBuf> {
     let dir = path.parent()?;
     let mut stem = path.file_stem()?.to_string_lossy().into_owned();
@@ -672,8 +607,6 @@ fn data_file(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// `text` with its non-graphical characters named, as zxing-cpp's
-/// `EscapeNonGraphical` names them (`<GS>`, `<U+A0>`).
 fn escaped(text: &str) -> String {
     const ASCII: [&str; 32] = [
         "NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "BEL", "BS", "HT", "LF", "VT", "FF", "CR",
@@ -702,11 +635,6 @@ fn escaped(text: &str) -> String {
     out
 }
 
-/// Whether `a` and `b` are one text of a code of `format`, where the two
-/// decoders and their sets write it apart: a UPC-A code's 12 digits or
-/// their EAN-13 (a 0 first); a UPC-E code's 8 digits or the UPC-A, or
-/// EAN-13, they stand for; a Codabar code with its start and stop
-/// characters or without.
 fn same_text(format: BarcodeFormat, a: &str, b: &str) -> bool {
     a == b || {
         let (a, b) = (canonical(format, a), canonical(format, b));
@@ -734,7 +662,6 @@ fn canonical(format: BarcodeFormat, text: &str) -> Option<String> {
     }
 }
 
-/// The UPC-A an 8-digit UPC-E code stands for.
 fn upce_as_upca(e: &str) -> String {
     let d: Vec<char> = e.chars().collect();
     let (n, m, c) = (d[0], &d[1..7], d[7]);
@@ -755,7 +682,6 @@ fn upce_as_upca(e: &str) -> String {
     format!("{n}{body}{c}")
 }
 
-/// `bytes` in hex, as zxing-cpp's `TextHex`: `"E1 A1"`.
 fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 3);
     for (i, byte) in bytes.iter().enumerate() {

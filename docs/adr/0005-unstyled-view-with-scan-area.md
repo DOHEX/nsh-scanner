@@ -16,5 +16,7 @@ are full width and the side ones as high as the area, so no two overlap and dark
 
 - A view between the container and the area that moves on its own does not trigger a measurement, so the region
   is stale until the next layout of either. NSH's `watch_measure` would fix this once it is public.
-- The mask is drawn at the `ScanArea`'s place in the tree: over the views before it, under those after.
+- The mask is drawn at the `ScanArea`'s place in the tree: over the views before it, under those after. Its four
+  views are mounted from the start, empty without `maskClass`: a mask mounting in the same pass as the area's children
+  would land over them, since NSH inserts a branch on top when the branch after it mounts with it.
 - With several `ScanArea`s, the last one mounted is the one read; one leaving clears only itself.

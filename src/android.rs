@@ -1,17 +1,3 @@
-//! The scanner on Android.
-//!
-//! The camera is the crate's Java library (`android/java`, packaged as
-//! `android/nsh-scanner.aar` through `[package.metadata.nsh.android]`):
-//! `nsh.scanner.ScannerCamera`, one per element, shows the back or front
-//! camera's preview in a `TextureView` and hands each frame's planes to [`frame`],
-//! a native method this module registers on the class, which offers them
-//! to the element's [`Pipeline`], and tells it how the view shows them
-//! ([`view_changed`]); the picture of the frame a pause holds goes back to
-//! the camera to show over its preview ([`show_still`]). Codes and errors
-//! reach the element as its native events (`scan`, `paused`,
-//! `pausedLayout`, `error`); the camera's permission is asked through NSH's
-//! prompts ([`permissions`]) when the element first runs the camera.
-
 use std::{
     collections::HashMap,
     ffi::c_void,
@@ -49,20 +35,14 @@ use crate::{
     wire,
 };
 
-/// The camera's Java class, by binary name.
 const CLASS: &str = "nsh.scanner.ScannerCamera";
 const CAMERA: &str = "android.permission.CAMERA";
 
-/// The pipeline of each element, by the handle its camera passes with
-/// every frame: an element's frames find nothing once it is gone.
 static FEEDERS: LazyLock<Mutex<HashMap<i64, Feeder>>> = LazyLock::new(Mutex::default);
 static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
 
-/// The log of frames that were not read: a camera that fails does so on
-/// every frame, 30 times a second.
 static FRAME_FAILURES: Throttle = Throttle::new(throttle::EVERY);
 
-/// Logs, at most once in [`throttle::EVERY`], that a frame was not read.
 fn frame_failed(error: &dyn std::fmt::Display) {
     if let Some(held) = FRAME_FAILURES.pass(Instant::now()) {
         if held == 0 {
@@ -80,16 +60,12 @@ fn feeders() -> MutexGuard<'static, HashMap<i64, Feeder>> {
     FEEDERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Registers the scanner's view on `components`.
 pub(crate) fn register(components: &Components) {
     components.register(
         VIEW_COMPONENT,
         Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> {
             match context.with_env(|env| Scanner::new(env, &context)) {
                 Ok(Ok(scanner)) => Box::new(scanner),
-                // No decoding thread: the camera has nothing to read its
-                // frames, so the view reports it rather than the app
-                // ending.
                 Ok(Err(error)) => {
                     log::error!("nsh-scanner: the decoding thread did not start: {error}");
                     context.emit(
@@ -117,34 +93,24 @@ pub(crate) fn register(components: &Components) {
     );
 }
 
-/// An element's camera.
 struct Scanner {
     camera: GlobalRef,
     view: GlobalRef,
-    /// What the camera tells the element through; dropped with it.
     _listener: Proxy,
     handle: i64,
     pipeline: Pipeline,
     config: Config,
     context: ComponentContext,
     running: bool,
-    /// Changes with each start and stop: a permission answered after a
-    /// stop starts nothing.
     starts: Arc<AtomicU64>,
 }
 
 impl Scanner {
-    /// The element's camera; the inner error when the system made no
-    /// decoding thread (the outer one is JNI's, whose exception
-    /// [`ComponentContext::with_env`] clears).
     fn new(
         env: &mut JNIEnv<'_>,
         context: &ComponentContext,
     ) -> nsh::jni::errors::Result<std::io::Result<Self>> {
         let class = class(env, context)?;
-        // The frames' way into Rust: registered on the class the app's
-        // loader loaded, again for each element (harmless, and right after
-        // a development host loaded the class anew).
         env.register_native_methods(
             &class,
             &[
@@ -215,7 +181,6 @@ impl Scanner {
         let pipeline = match started {
             Ok(pipeline) => pipeline,
             Err(error) => {
-                // The camera's own thread runs from its construction.
                 env.call_method(&camera, "destroy", "()V", &[])?;
                 return Ok(Err(error));
             }
@@ -234,9 +199,6 @@ impl Scanner {
         }))
     }
 
-    /// Runs the camera: at once when the app may use it, after the user
-    /// answers the system's prompt when it can ask, and not at all when
-    /// the user refused (`EACCES`).
     fn start(&mut self, env: &mut JNIEnv<'_>) {
         let start = self.starts.fetch_add(1, Ordering::AcqRel) + 1;
         self.pipeline.reset();
@@ -250,8 +212,6 @@ impl Scanner {
                     self.starts.clone(),
                     self.context.clone(),
                 );
-                // The prompt answers later: waited for off the UI thread,
-                // attached to the VM, where the references it holds go.
                 std::thread::spawn(move || {
                     let _ = nsh::with_env(|_| Ok(()));
                     let answer = block_on(asking);
@@ -299,7 +259,6 @@ impl Scanner {
         self.set_running(env, false);
     }
 
-    /// Hands the camera one of the element's controls, `what` for the log.
     fn tell(
         &self,
         env: &mut JNIEnv<'_>,
@@ -407,11 +366,6 @@ impl NativeComponent for Scanner {
     }
 }
 
-/// `ScannerCamera.frame`: a frame's planes, which Java closes once this
-/// returns: its luminance (`luma`, rows `row_stride` bytes apart) and
-/// chroma (`u` and `v`, samples `chroma_pixel_stride` bytes apart in rows
-/// `chroma_row_stride` apart); the view shows it left for right if
-/// `mirrored`. Never unwinds into Java.
 extern "system" fn frame(
     env: JNIEnv<'_>,
     _class: JClass<'_>,
@@ -474,9 +428,6 @@ extern "system" fn frame(
     }
 }
 
-/// `ScannerCamera.viewChanged`: the view shows the camera's frames turned
-/// `rotation` degrees clockwise to stand upright, `view_width` ×
-/// `view_height` points large. Never unwinds into Java.
 extern "system" fn view_changed(
     _env: JNIEnv<'_>,
     _class: JClass<'_>,
@@ -495,8 +446,6 @@ extern "system" fn view_changed(
     }
 }
 
-/// The bytes of a direct buffer.
-///
 /// # Safety
 ///
 /// Nothing may write or free the buffer's memory while the bytes are
@@ -509,9 +458,6 @@ unsafe fn bytes<'a>(env: &JNIEnv<'_>, buffer: &JByteBuffer<'_>) -> Option<&'a [u
     Some(unsafe { std::slice::from_raw_parts(address, len) })
 }
 
-/// Hands the camera the picture of the frame pause `pause` holds, to show
-/// over its preview: `size` pixels as the camera stores them, four bytes
-/// of RGBA each. On the decoding thread.
 fn show_still(camera: &GlobalRef, pause: u64, rgba: &[u8], (width, height): (u32, u32)) {
     let shown = nsh::with_env(|env| {
         // SAFETY: `showHeld` only reads the buffer, copies it before it
@@ -535,9 +481,6 @@ fn show_still(camera: &GlobalRef, pause: u64, rgba: &[u8], (width, height): (u32
     }
 }
 
-/// An element's references held by a thread of the crate's own (the
-/// decoding thread): they go with the thread attached to the VM, as JNI
-/// wants.
 struct Attached<T>(Option<T>);
 
 impl<T> Drop for Attached<T> {
@@ -550,9 +493,6 @@ impl<T> Drop for Attached<T> {
     }
 }
 
-/// The camera's class, by the class loader of the view's context, the
-/// app's, which loads the crate's Java library from the package: JNI's
-/// `FindClass` would take the loader of whatever called into Rust.
 fn class<'local>(
     env: &mut JNIEnv<'local>,
     context: &ComponentContext,
@@ -577,7 +517,6 @@ fn class<'local>(
     Ok(JClass::from(class))
 }
 
-/// A Java string as Rust's (`""` for null).
 fn string(env: &mut JNIEnv<'_>, object: JObject<'_>) -> nsh::jni::errors::Result<String> {
     if object.is_null() {
         return Ok(String::new());
@@ -604,8 +543,6 @@ fn permission_failed(context: &ComponentContext, error: &PermissionError) {
     );
 }
 
-/// Runs `future` to its end on this thread: the permission prompt's
-/// answer, on a thread of its own.
 fn block_on<T>(future: impl Future<Output = T>) -> T {
     struct Unpark(std::thread::Thread);
     impl Wake for Unpark {
@@ -624,7 +561,6 @@ fn block_on<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
-/// An empty view, for an element whose camera could not be made.
 struct Empty {
     view: GlobalRef,
 }
@@ -640,8 +576,6 @@ impl Empty {
                 )?;
                 env.new_global_ref(view)
             })
-            // The element needs a view; one the framework cannot make
-            // leaves nothing to show.
             .expect("nsh-scanner: an android.view.View");
         Self { view }
     }
@@ -655,9 +589,6 @@ impl NativeComponent for Empty {
     fn set_prop(&mut self, _env: &mut JNIEnv<'_>, _name: &str, _value: Option<&JsonValue>) {}
 }
 
-// --- The Scanner module ------------------------------------------------------
-
-/// Whether the device has a camera (`android.hardware.camera.any`).
 pub(crate) fn available() -> bool {
     let context = ndk_context::android_context().context() as jobject;
     nsh::with_env(|env| {
@@ -690,8 +621,6 @@ pub(crate) fn access() -> CameraAccess {
     }
     match permissions::state(CAMERA) {
         Ok(state) => access_of(state),
-        // There is a camera: the app may still ask for it, and asking
-        // tells what the user allows.
         Err(error) => {
             log::error!("nsh-scanner: the camera's permission was not read: {error}");
             CameraAccess::NotDetermined

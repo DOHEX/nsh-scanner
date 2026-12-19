@@ -45,6 +45,12 @@ and empty-state badge, `rounded-(--radius-sm)` (6) detection boxes; `rounded-ful
 `md` 48 (default). `IconToggle` (a circle) 48. `Segmented` a pill 48 across (4 inset), its segments 48 × 40 with
 their targets reaching 48 into the inset.
 
+**Scan frame.** Portrait gets a square across most of the width; landscape a frame as tall as the room and up to 1.5
+times as wide, which barcodes fill better.
+
+**Toasts.** The toast host mounts while a toast is mounted, so its overlay is made after any open sheet's and draws
+over it; it lets presses through to what is below.
+
 **Camera controls.** Torch, zoom stops (1×, 2×, 4×, as far as the camera goes) and the switch between cameras sit in
 fixed lanes: a row along the bottom in portrait, a column along the trailing edge in landscape (the zoom pill turns
 vertical there), `gap-4`, 24 from the safe area's edge. A control the camera lacks leaves its lane empty.

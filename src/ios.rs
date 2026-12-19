@@ -1,30 +1,3 @@
-//! The scanner on iOS.
-//!
-//! The camera is AVFoundation's: one `AVCaptureSession` per element, its
-//! back or front wide-angle camera's frames shown by an
-//! `AVCaptureVideoPreviewLayer` that fills the element as a viewfinder
-//! does (`resizeAspectFill`), and handed, on a queue of their own, to the
-//! element's [`Pipeline`] by an `AVCaptureVideoDataOutput` delegate
-//! ([`FrameDelegate`]). The frames are `420f` (full-range biplanar
-//! YCbCr) at 1280 × 720, upright as the phone held upright shows them and
-//! never mirrored; the turn the interface's orientation adds, and the
-//! front camera's mirror, go to Rust with each frame, as on Android. The
-//! picture of the frame a pause holds is shown over the preview in a
-//! `UIImageView`, turned and mirrored as the preview shows frames.
-//!
-//! Everything but the frames is the main thread's: the element's state
-//! ([`State`]), found by its handle from the callbacks of AVFoundation's
-//! queues, which come back to the main queue. The session is configured,
-//! started and stopped on a serial queue of its own, as AVFoundation asks:
-//! `startRunning` blocks. A session that starts for a decision taken back
-//! since is stopped at once.
-//!
-//! The camera's permission is `AVCaptureDevice`'s, asked when the element
-//! first runs the camera. Without `NSCameraUsageDescription` in the app's
-//! Info.plist the system would end the app for asking: the element
-//! reports `ERR_PERMISSION_UNDECLARED` instead (an app `nsh` builds has
-//! it, from the crate's metadata).
-
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -93,30 +66,20 @@ use crate::{
     wire,
 };
 
-/// The most a camera zooms in, whatever its format allows: past this its
-/// digital zoom only blurs the codes.
 const MAX_ZOOM: f64 = 10.0;
 
-/// How long a tap's focus holds before the camera focuses on its own
-/// again, in milliseconds.
 const FOCUS_HOLD_MS: u64 = 4000;
 
-/// The Info.plist key the system shows when it asks for the camera.
 const USAGE_DESCRIPTION: &str = "NSCameraUsageDescription";
 
 static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
 
-/// The log of frames that were not read: a camera that fails does so on
-/// every frame, 30 times a second.
 static FRAME_FAILURES: Throttle = Throttle::new(throttle::EVERY);
 
 thread_local! {
-    /// The state of each element, by its handle, for what comes back to
-    /// the main queue: an element's callbacks find nothing once it is gone.
     static SCANNERS: RefCell<HashMap<i64, Weak<RefCell<State>>>> = RefCell::default();
 }
 
-/// Logs, at most once in [`throttle::EVERY`], that a frame was not read.
 fn frame_failed(error: &dyn std::fmt::Display) {
     if let Some(held) = FRAME_FAILURES.pass(Instant::now()) {
         if held == 0 {
@@ -130,9 +93,6 @@ fn frame_failed(error: &dyn std::fmt::Display) {
     }
 }
 
-/// Runs `f` with the state of element `handle`, if it is still there and
-/// not in use already (a callback of UIKit's inside one of its own).
-/// Main thread.
 fn with_state(handle: i64, f: impl FnOnce(&mut State)) {
     let Some(state) = SCANNERS.with_borrow(|all| all.get(&handle).and_then(Weak::upgrade)) else {
         return;
@@ -143,21 +103,18 @@ fn with_state(handle: i64, f: impl FnOnce(&mut State)) {
     }
 }
 
-/// Runs `f` with element `handle`'s state on the main queue's next turn.
 fn on_main(handle: i64, f: impl FnOnce(&mut State) + Send + 'static) {
     DispatchQueue::main().exec_async(move || with_state(handle, f));
 }
 
-/// A value AVFoundation's objects are, handed to the session's queue:
-/// sessions and devices are safe to use from another thread, one at a
-/// time, as Apple's samples do.
 struct Sent<T>(T);
 
-// SAFETY: see the type; only the session's serial queue and the main
-// thread touch them, never at once for the same configuration.
+// SAFETY: AVFoundation's sessions and devices are safe to use from another
+// thread, one at a time, as Apple's samples do; only the session's serial
+// queue and the main thread touch them, never at once for the same
+// configuration.
 unsafe impl<T> Send for Sent<T> {}
 
-/// Registers the scanner's view on `components`.
 pub(crate) fn register(components: &Components) {
     components.register(
         VIEW_COMPONENT,
@@ -166,9 +123,6 @@ pub(crate) fn register(components: &Components) {
                 .expect("nsh-scanner: components are made on the main thread");
             match Scanner::new(mtm, &context) {
                 Ok(scanner) => Box::new(scanner),
-                // No decoding thread: the camera has nothing to read its
-                // frames, so the view reports it rather than the app
-                // ending.
                 Err(error) => {
                     log::error!("nsh-scanner: the decoding thread did not start: {error}");
                     context.emit(
@@ -185,29 +139,17 @@ pub(crate) fn register(components: &Components) {
     );
 }
 
-/// How the view shows the camera's frames, which the frames' queue reads
-/// with each frame.
 #[derive(Debug, Clone, Copy)]
 struct Shown {
-    /// The turn that stands a frame upright on the display.
     rotation: Rotation,
-    /// The view's size, in points.
     view: (f32, f32),
-    /// The view shows frames left for right (the front camera's).
     mirrored: bool,
 }
 
-/// What the main thread and the frames' queue share.
 struct Live {
-    /// The number of the camera's current start: frames of another are
-    /// left.
     start: AtomicU64,
     shown: Mutex<Shown>,
-    /// The view holds a frame: frames are not offered.
     paused: AtomicBool,
-    /// The main thread wants to hear of the next frame: the first one of
-    /// a start (the element is ready), or the first after a pause (the
-    /// frame held goes).
     note: AtomicBool,
 }
 
@@ -217,7 +159,6 @@ impl Live {
     }
 }
 
-/// An open camera: its session and device, and what reads its frames.
 struct Camera {
     session: Retained<AVCaptureSession>,
     device: Retained<AVCaptureDevice>,
@@ -225,71 +166,49 @@ struct Camera {
     _delegate: Retained<FrameDelegate>,
 }
 
-/// What the session's queue found once the camera started.
 struct Opened {
     camera: Camera,
     torch: bool,
     max_zoom: f64,
 }
 
-/// Why the camera did not start: an error code and the words for it.
 type Failure = (&'static str, String);
 
-/// The element's state, on the main thread.
 struct State {
     handle: i64,
     mtm: MainThreadMarker,
     context: ComponentContext,
     view: Retained<CameraView>,
     preview: Retained<AVCaptureVideoPreviewLayer>,
-    /// The frame held, over the preview.
     still: Retained<UIImageView>,
-    /// The picture of the frame held, as the camera stores it.
     picture: Option<CFRetained<CGImage>>,
     pipeline: Pipeline,
     config: Config,
     live: Arc<Live>,
-    /// Configures, starts and stops the session.
     sessions: DispatchRetained<DispatchQueue>,
-    /// Where the frames come.
     frames: DispatchRetained<DispatchQueue>,
-    /// The session being opened or open, and its camera once it started.
     session: Option<Retained<AVCaptureSession>>,
     camera: Option<Arc<Mutex<Sent<Camera>>>>,
     observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     orientations: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
 
-    /// The element runs the camera.
     running: bool,
-    /// Changes with each start and stop of the element: a permission
-    /// answered after a stop opens nothing.
     runs: u64,
-    /// An error closed the camera: it stays closed until the element runs
-    /// it again, or `facing` changes.
     failed: bool,
-    /// Whether the camera was last opened, rather than closed.
     open: bool,
-    /// Changes with each open and close: what comes back for an earlier
-    /// one is left.
     starts: u64,
-    /// The camera showed its first frame: the element was told it is
-    /// ready.
     ready: bool,
-    /// The element holds a frame, pause `pause` of the pipeline's.
     held: bool,
     pause: u64,
     front: bool,
     torch: bool,
     zoom: f64,
     tap_to_focus: bool,
-    /// What the open camera can do.
     has_torch: bool,
     max_zoom: f64,
-    /// Changes with each tap's focus: an earlier tap's end does nothing.
     focusing: Arc<AtomicU64>,
 }
 
-/// An element's camera.
 struct Scanner {
     view: Retained<CameraView>,
     state: Rc<RefCell<State>>,
@@ -335,7 +254,6 @@ impl Scanner {
         still.setHidden(true);
         view.addSubview(&still);
         view.setClipsToBounds(true);
-        // The element is the accessible one: it carries the app's label.
         // SAFETY: UIAccessibility's documented property, on the main thread.
         let _: () = unsafe { msg_send![&*view, setAccessibilityElementsHidden: true] };
         // SAFETY: UIKit's documented initializer; the view, which has the
@@ -347,7 +265,6 @@ impl Scanner {
                 Some(sel!(tapped:)),
             )
         };
-        // Taps reach the app's views as ever; the camera only listens.
         tap.setCancelsTouchesInView(false);
         view.addGestureRecognizer(&tap);
 
@@ -455,7 +372,6 @@ impl State {
                 self.live.paused.store(paused, Ordering::Release);
                 if !paused {
                     if self.camera.is_some() {
-                        // The frame held goes with the next frame shown.
                         self.live.note.store(true, Ordering::Release);
                     } else {
                         self.hide_still();
@@ -482,7 +398,6 @@ impl State {
                 let front = wire::facing_of(value) == crate::CameraFacing::Front;
                 if front != self.front {
                     self.front = front;
-                    // The other camera may be there when this one was not.
                     self.failed = false;
                     if self.open {
                         self.close();
@@ -498,8 +413,6 @@ impl State {
         }
     }
 
-    /// The element runs the camera: asks for it if the user was not
-    /// asked yet; tells the element if it may not use it.
     fn start(&mut self) {
         match access() {
             CameraAccess::Granted => {}
@@ -543,8 +456,6 @@ impl State {
         );
     }
 
-    /// Tells the element the camera failed, and keeps it closed until the
-    /// element runs it again.
     fn fail(&mut self, code: &'static str, message: String) {
         if code == FAILED {
             log::error!("nsh-scanner: the camera failed: {message}");
@@ -554,8 +465,6 @@ impl State {
         self.context.emit("error", wire::error_json(code, &message));
     }
 
-    /// Opens or closes the camera as the element and the permission now
-    /// say.
     fn update(&mut self) {
         let wanted = self.running && !self.failed && authorized();
         if wanted == self.open {
@@ -568,7 +477,6 @@ impl State {
         }
     }
 
-    /// Opens the camera the element faces, on the session's queue.
     fn open(&mut self) {
         self.open = true;
         self.starts += 1;
@@ -599,11 +507,8 @@ impl State {
         });
     }
 
-    /// The session's queue started the camera of start `start`, or did
-    /// not.
     fn opened(&mut self, start: u64, opened: Result<Sent<Opened>, Failure>) {
         if start != self.starts {
-            // Closed or opened anew since: stopped at once.
             if let Ok(opened) = opened {
                 self.sessions.exec_async(move || {
                     let opened = opened;
@@ -624,7 +529,6 @@ impl State {
         }
     }
 
-    /// Closes the camera: the session stops on its queue.
     fn close(&mut self) {
         self.open = false;
         self.starts += 1;
@@ -653,7 +557,6 @@ impl State {
         }
     }
 
-    /// Hears the session's errors and interruptions.
     fn observe(&mut self, session: &AVCaptureSession, start: u64) {
         let center = NSNotificationCenter::defaultCenter();
         let main = NSOperationQueue::mainQueue();
@@ -698,14 +601,10 @@ impl State {
         }
     }
 
-    /// Hears the device turn, which a half turn of the view does not tell
-    /// by its size.
     fn watch_orientation(&mut self) {
         UIDevice::currentDevice(self.mtm).beginGeneratingDeviceOrientationNotifications();
         let handle = self.handle;
         let turned = RcBlock::new(move |_: NonNull<NSNotification>| {
-            // The interface turns after the device: looked at on the next
-            // turn of the main queue.
             on_main(handle, State::laid_out);
         });
         // SAFETY: Foundation's documented method; the block runs on the
@@ -721,8 +620,6 @@ impl State {
         self.orientations = Some(observer);
     }
 
-    /// The view was laid out, or turned: the preview and the frame held
-    /// fill it, upright, and Rust hears how it shows frames.
     fn laid_out(&mut self) {
         let bounds = self.view.bounds();
         CATransaction::begin();
@@ -735,7 +632,6 @@ impl State {
                 .window()
                 .and_then(|window| window.windowScene())
                 .map_or(UIInterfaceOrientation::Portrait, |scene| {
-                    // effectiveGeometry's is iOS 16's; NSH runs on 15.
                     #[allow(deprecated)]
                     scene.interfaceOrientation()
                 })
@@ -743,7 +639,7 @@ impl State {
         );
         // SAFETY: AVFoundation's documented properties, on the main thread;
         // the orientation is set only where the connection takes it.
-        #[allow(deprecated)] // videoRotationAngle is iOS 17's; NSH runs on 15.
+        #[allow(deprecated)]
         unsafe {
             if let Some(connection) = self.preview.connection()
                 && connection.isVideoOrientationSupported()
@@ -765,13 +661,8 @@ impl State {
         self.place_still();
     }
 
-    /// The camera showed a frame of start `start`: the element is ready
-    /// at the first one, and the frame held goes at the first after a
-    /// pause.
     fn frame_shown(&mut self, start: u64) {
         if start != self.starts || self.camera.is_none() || self.held {
-            // A frame shown while held lands under the frame held; the end
-            // of the pause asks again.
             return;
         }
         self.hide_still();
@@ -784,9 +675,6 @@ impl State {
         }
     }
 
-    /// Shows over the preview the frame pause `pause` holds: `size`
-    /// pixels as the camera stores them, four bytes of RGBA each. Nothing
-    /// once that pause ended.
     fn show_still(&mut self, pause: u64, rgba: &CFData, (width, height): (u32, u32)) {
         if !self.held || pause != self.pause {
             return;
@@ -821,9 +709,6 @@ impl State {
         self.still.setHidden(false);
     }
 
-    /// Draws the frame held as the preview shows the camera's frames: turned
-    /// upright on the display as it is now, mirrored for the front camera,
-    /// covering the view.
     fn place_still(&self) {
         let Some(picture) = &self.picture else {
             return;
@@ -847,8 +732,6 @@ impl State {
         }
     }
 
-    /// Lights the torch and zooms as the element asks, as far as the open
-    /// camera goes, on the session's queue.
     fn apply_controls(&self) {
         let Some(camera) = self.camera.clone() else {
             return;
@@ -878,9 +761,6 @@ impl State {
         });
     }
 
-    /// A tap at `point` of the view: the camera focuses, and meters,
-    /// there for [`FOCUS_HOLD_MS`], then on its own again. Nothing while
-    /// paused or before the camera shows.
     fn tapped(&self, point: CGPoint) {
         if !self.tap_to_focus || self.held || !self.ready {
             return;
@@ -917,8 +797,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Runs `f` with `device` locked for configuration; logs a lock refused.
-/// The session's queue.
 fn configure_device(device: &AVCaptureDevice, f: impl FnOnce(&AVCaptureDevice)) {
     // SAFETY: AVFoundation's documented locking, unlocked after `f`.
     unsafe {
@@ -935,8 +813,6 @@ fn configure_device(device: &AVCaptureDevice, f: impl FnOnce(&AVCaptureDevice)) 
     }
 }
 
-/// Focuses, and meters, on `target` of the device's picture, or
-/// continuously on its middle again with `None`. The session's queue.
 fn focus(device: &AVCaptureDevice, target: Option<CGPoint>) {
     let (point, focus, exposure) = match target {
         Some(point) => (
@@ -969,8 +845,6 @@ fn focus(device: &AVCaptureDevice, target: Option<CGPoint>) {
     });
 }
 
-/// Configures `session` with the camera facing `front` or the back, its
-/// frames to `delegate` on `frames`, and starts it. The session's queue.
 fn configure(
     session: Retained<AVCaptureSession>,
     delegate: Retained<FrameDelegate>,
@@ -1002,7 +876,7 @@ fn configure(
         let output = AVCaptureVideoDataOutput::new();
         let format = NSNumber::new_u32(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
         let key: &CFString = kCVPixelBufferPixelFormatTypeKey;
-        // CFString and NSString are the same objects (toll-free bridged).
+        // SAFETY: CFString and NSString are the same objects (toll-free bridged).
         let key: &NSString = &*(key as *const CFString).cast::<NSString>();
         let settings = NSDictionary::<NSString, AnyObject>::from_slices(&[key], &[format.as_ref()]);
         output.setVideoSettings(Some(&settings));
@@ -1057,14 +931,10 @@ fn configure(
     }
 }
 
-/// Has the frames of `connection` come upright as the phone held upright
-/// shows them, never mirrored: what the interface turns, and the front
-/// camera's mirror, Rust undoes with each frame.
-///
 /// # Safety
 ///
 /// On the session's queue, while it is configured.
-#[allow(deprecated)] // videoRotationAngle is iOS 17's; NSH runs on 15.
+#[allow(deprecated)]
 unsafe fn frames_upright(connection: &AVCaptureConnection) {
     // SAFETY: AVFoundation's documented properties, each set where the
     // connection takes it.
@@ -1080,7 +950,6 @@ unsafe fn frames_upright(connection: &AVCaptureConnection) {
     }
 }
 
-/// Stops `camera`'s session and its frames. The session's queue.
 fn stop(camera: &Camera) {
     // SAFETY: AVFoundation's documented API, on the session's queue.
     unsafe {
@@ -1094,11 +963,8 @@ fn stop(camera: &Camera) {
     }
 }
 
-/// Why the camera's input was not made, as an error code.
 fn input_failure(error: &NSError) -> Failure {
-    /// `AVErrorApplicationIsNotAuthorizedToUseDevice`.
     const NOT_AUTHORIZED: isize = -11852;
-    /// `AVErrorDeviceAlreadyUsedByAnotherSession`, `AVErrorDeviceInUseByAnotherApplication`.
     const IN_USE: [isize; 2] = [-11804, -11815];
     let message = error.localizedDescription().to_string();
     match error.code() {
@@ -1108,7 +974,6 @@ fn input_failure(error: &NSError) -> Failure {
     }
 }
 
-/// The words of a session's runtime error.
 fn runtime_error(notification: &NSNotification) -> String {
     let error = notification.userInfo().and_then(|info| {
         // SAFETY: AVFoundation's documented key.
@@ -1121,10 +986,6 @@ fn runtime_error(notification: &NSNotification) -> String {
     }
 }
 
-/// The error an interruption of the session is, if it is one: another
-/// app's camera, or another app beside this one on an iPad, is `EBUSY`;
-/// the system's heat or pressure `EIO`. The app's background is not:
-/// the element stops the camera then anyway.
 fn interruption(notification: &NSNotification) -> Option<Failure> {
     let reason = notification.userInfo().and_then(|info| {
         // SAFETY: AVFoundation's documented key.
@@ -1150,16 +1011,11 @@ fn interruption(notification: &NSNotification) -> Option<Failure> {
     }
 }
 
-// --- The view ----------------------------------------------------------------
-
-/// The ivars of [`CameraView`].
 struct ViewIvars {
     handle: i64,
 }
 
 define_class!(
-    /// The element's view: the preview's layer and the frame held, laid out
-    /// with it, and the taps that focus.
     #[unsafe(super(UIView, UIResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "NshScannerCameraView"]
@@ -1190,7 +1046,6 @@ impl CameraView {
     }
 }
 
-/// An empty view, for an element whose camera could not be made.
 struct Empty(Retained<UIView>);
 
 impl NativeComponent for Empty {
@@ -1201,20 +1056,14 @@ impl NativeComponent for Empty {
     fn set_prop(&mut self, _name: &str, _value: Option<&JsonValue>) {}
 }
 
-// --- The frames ----------------------------------------------------------------
-
-/// The ivars of [`FrameDelegate`].
 struct FrameIvars {
     live: Arc<Live>,
     feeder: Feeder,
-    /// The start of the camera it reads for.
     start: u64,
     handle: i64,
 }
 
 define_class!(
-    /// Hands a session's frames to the element's pipeline, on the frames'
-    /// queue.
     #[unsafe(super(NSObject))]
     #[name = "NshScannerFrames"]
     #[ivars = FrameIvars]
@@ -1241,7 +1090,6 @@ define_class!(
             if ivars.live.paused.load(Ordering::Acquire) {
                 return;
             }
-            // Never unwinds into AVFoundation.
             if panic::catch_unwind(AssertUnwindSafe(|| self.read(sample))).is_err() {
                 frame_failed(&"reading it panicked");
             }
@@ -1256,8 +1104,6 @@ impl FrameDelegate {
         unsafe { msg_send![super(this), init] }
     }
 
-    /// Offers the frame in `sample` to the pipeline: its luminance plane,
-    /// and its chroma plane as U and V a byte apart.
     fn read(&self, sample: &CMSampleBuffer) {
         let ivars = self.ivars();
         // SAFETY: CoreMedia's documented function on the buffer AVFoundation
@@ -1319,17 +1165,12 @@ impl FrameDelegate {
     }
 }
 
-// --- The permission and the Scanner module -----------------------------------
-
-/// Whether the app's Info.plist says why it uses the camera, without which
-/// the system ends an app that asks.
 fn described() -> bool {
     NSBundle::mainBundle()
         .objectForInfoDictionaryKey(&NSString::from_str(USAGE_DESCRIPTION))
         .is_some()
 }
 
-/// The camera's permission, as AVFoundation tells it.
 fn authorization() -> Option<AVAuthorizationStatus> {
     // SAFETY: AVFoundation's documented constant and class method, safe
     // from any thread.
@@ -1339,13 +1180,10 @@ fn authorization() -> Option<AVAuthorizationStatus> {
     }
 }
 
-/// Whether the app may open the camera now.
 fn authorized() -> bool {
     described() && authorization() == Some(AVAuthorizationStatus::Authorized)
 }
 
-/// Asks the user for the camera with the system's prompt; `answered`
-/// hears whether the user allowed it, on a queue of AVFoundation's.
 fn ask(answered: impl Fn(bool) + 'static) {
     let handler = RcBlock::new(move |granted: Bool| answered(granted.as_bool()));
     // SAFETY: AVFoundation's documented constant and class method; the
@@ -1360,9 +1198,6 @@ fn ask(answered: impl Fn(bool) + 'static) {
     }
 }
 
-/// Whether there is a camera to scan with: on iPhones and iPads; not in
-/// the simulator, which has none, nor on Mac Catalyst, whose development
-/// host NSH does not entitle to the camera.
 pub(crate) fn available() -> bool {
     if cfg!(target_abi = "macabi") {
         return false;
@@ -1386,8 +1221,6 @@ pub(crate) fn access() -> CameraAccess {
     match authorization() {
         Some(AVAuthorizationStatus::Authorized) => CameraAccess::Granted,
         Some(AVAuthorizationStatus::NotDetermined) => CameraAccess::NotDetermined,
-        // Restricted (parental controls, a device policy) is not the user's
-        // to change either, but the system's settings are where it shows.
         Some(_) => CameraAccess::Denied,
         None => CameraAccess::Unavailable,
     }

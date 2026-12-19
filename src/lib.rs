@@ -1,5 +1,4 @@
 #![doc = include_str!("../README.md")]
-
 mod decode;
 mod facing;
 mod fake;
@@ -7,16 +6,12 @@ mod format;
 mod geometry;
 mod image;
 mod module;
-// How iOS's frames stand: on iOS, and in the tests.
 #[cfg(any(target_os = "ios", test))]
 mod orientation;
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 mod picture;
-// The camera's frames to codes: on the platforms whose ScannerView runs a
-// camera, and in the tests.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 mod pipeline;
-// Logs of what may fail on every frame.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 mod throttle;
 mod view;
@@ -47,21 +42,16 @@ pub use crate::{
 fn native(registry: &mut Registry) {
     registry.register::<ScannerView>();
     registry.register::<ScanArea>();
-    // The camera of headless runs, which only the headless driver
-    // installs.
     registry
         .module::<Scanner>()
         .fake(fake::NAME, std::sync::Arc::new(fake::FakeCamera::default()));
 }
 
-/// The camera's view on Android, for the views of the hosts nsh builds
-/// for the app.
 #[native_components(android)]
 fn components(components: &nsh::Components) {
     android::register(components);
 }
 
-/// The camera's view on iOS, for the hosts nsh builds for the app.
 #[native_components(ios)]
 fn ios_components(components: &nsh_platform_ios::Components) {
     ios::register(components);

@@ -9,7 +9,8 @@ committed beside its sources, built by `android/build.sh`, and CI rebuilds it an
 A jar is the same bytes for the same sources only with the same compiler and platform, so the script pins both: the
 JDK's major version (`android/.java-version`, which CI's `setup-java` reads too) and the API 35 platform it compiles
 against. It also checks that the native methods the classes declare are those `src/android.rs` registers, which
-otherwise only fails on a device.
+otherwise only fails on a device. The classes are Java 11 bytecode, as nsh compiles its own Java, and the package's
+d8 desugars it.
 
 ## Considered Options
 

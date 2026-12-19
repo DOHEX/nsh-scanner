@@ -1,9 +1,5 @@
 package nsh.scanner.test;
 
-/**
- * What {@code ScannerCamera} handed Rust, through the stand-ins of its native methods ({@code android/test/jni}):
- * the last frame and the last change of the view, with how many there were.
- */
 final class Natives {
     static {
         System.loadLibrary("scannertest");
@@ -11,7 +7,6 @@ final class Natives {
 
     private Natives() {}
 
-    /** The last call of {@code ScannerCamera.frame}. */
     static final class Frame {
         final long count;
         final int width;
@@ -22,11 +17,9 @@ final class Natives {
         final int rotation;
         final float viewWidth;
         final float viewHeight;
-        /** The bytes of each plane; -1 for a buffer that is not direct, which Rust cannot read. */
         final long lumaCapacity;
         final long uCapacity;
         final long vCapacity;
-        /** The view shows the frame left for right: the front camera's. */
         final boolean mirrored;
 
         private Frame(double[] values) {
@@ -54,7 +47,6 @@ final class Natives {
         }
     }
 
-    /** The last call of {@code ScannerCamera.viewChanged}. */
     static final class ViewChange {
         final long count;
         final int rotation;
@@ -77,7 +69,6 @@ final class Natives {
         return new ViewChange(viewValues());
     }
 
-    /** Forgets the calls so far. */
     static native void reset();
 
     private static native double[] frameValues();

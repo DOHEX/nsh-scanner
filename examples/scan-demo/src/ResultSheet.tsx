@@ -3,16 +3,12 @@ import type { DetectedBarcode } from "nsh-scanner";
 import { codeKey, formatNames, isWebUrl, symbolIcon } from "./scan";
 import { Button, Icon, Sheet, toast } from "./ui";
 
-/** How long a row shows its copy done (ms). */
 const COPIED_HOLD = 2000;
 
-/** The codes just read, each with what can be done with it, in a sheet over the stopped camera. */
 export function ResultSheet(props: {
   open: boolean;
   codes: DetectedBarcode[];
-  /** The sheet closed by a swipe down, the backdrop or back: the step before it comes back. */
   onDismiss: () => void;
-  /** "Scan Again" was pressed: the camera runs again. */
   onScanAgain: () => void;
 }) {
   const copied = signal<string | null>(null);
@@ -36,7 +32,6 @@ export function ResultSheet(props: {
   };
 
   const title = () => (props.codes.length === 1 ? "Scanned code" : `${props.codes.length} codes scanned`);
-  // One primary action per surface: Open when a link was read, else Scan Again.
   const hasLink = () => props.codes.some((code) => isWebUrl(code.rawValue));
 
   return (

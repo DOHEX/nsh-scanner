@@ -1,26 +1,3 @@
-//! The camera of headless runs (`nsh test`): the fake
-//! `"nsh-scanner/camera"` ([`nsh_core::fake`]), which the headless driver
-//! installs before the app starts. A [`ScannerView`](crate::ScannerView)
-//! then runs on it wherever the test runs, as on a device whose user let
-//! the app use the camera, and [`Scanner`](crate::Scanner) answers from
-//! it. A test calls it by name (TS `app.fake("nsh-scanner/camera",
-//! method, args)`):
-//!
-//! - `show` `[codes]`: what the camera sees from now on.
-//! - `layout` `[codes]`: the paused views turned; the codes they hold,
-//!   placed anew.
-//! - `fail` `[code, message?]`: the running cameras stop with an error.
-//! - `access` `[state]`: what `Scanner.access()` says from now on.
-//! - `answer` `[state]`: what the user answers when asked.
-//! - `device` `[{ torch?, maxZoom?, front? }]`: what the device's cameras
-//!   can do from the next start on: whether the back one has a light
-//!   (true), how far they zoom (4), whether there is a front one (true).
-//! - `views` `[]`: each view's camera, `{ running, paused, formats, torch,
-//!   zoom, facing, tapToFocus }`: `torch` whether its light is on, `zoom`
-//!   how far it zooms, as the camera does it.
-//!
-//! The README's "Testing" section documents them for apps.
-
 use std::{
     collections::{HashSet, VecDeque},
     future::poll_fn,
@@ -40,13 +17,10 @@ use crate::{
     wire,
 };
 
-/// The name tests call the fake by.
 pub(crate) const NAME: &str = "nsh-scanner/camera";
 
-/// The fake the headless driver installed.
 static INSTALLED: RwLock<Option<FakeCamera>> = RwLock::new(None);
 
-/// The fake camera, in a headless run that installed it.
 pub(crate) fn installed() -> Option<FakeCamera> {
     INSTALLED.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -55,20 +29,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The fake camera the test shows codes to.
 #[derive(Clone, Default)]
 pub(crate) struct FakeCamera(Arc<Mutex<Camera>>);
 
 struct Camera {
-    /// What `Scanner.access()` says.
     access: CameraAccess,
-    /// What the user answers when asked.
     answer: CameraAccess,
-    /// What the device's cameras can do.
     device: Device,
-    /// What the camera sees.
     in_view: Vec<InView>,
-    /// The scanner views of the app, in the order they were made.
     views: Vec<Link>,
     next_view: u64,
 }
@@ -86,14 +54,10 @@ impl Default for Camera {
     }
 }
 
-/// What the device's cameras can do.
 #[derive(Clone, Copy)]
 struct Device {
-    /// Whether the back camera has a light (the front one has none).
     torch: bool,
-    /// How far the cameras zoom in.
     max_zoom: f32,
-    /// Whether there is a front camera.
     front: bool,
 }
 
@@ -107,17 +71,12 @@ impl Default for Device {
     }
 }
 
-/// A code in front of the camera.
 #[derive(Clone)]
 struct InView {
     code: DetectedBarcode,
-    /// Whether the test placed it; else it is in the middle of the part
-    /// read.
     placed: bool,
 }
 
-/// A view's end of the fake: what the test sends it, and what the view
-/// says of its camera.
 struct Link {
     id: u64,
     inbox: Arc<Mutex<Inbox>>,
@@ -129,11 +88,8 @@ struct Status {
     running: bool,
     paused: bool,
     formats: Vec<BarcodeFormat>,
-    /// How many codes the pause holds.
     held: usize,
-    /// Whether the camera's light is on.
     torch: bool,
-    /// How far the camera zooms in.
     zoom: f32,
     facing: CameraFacing,
     tap_to_focus: bool,
@@ -145,16 +101,10 @@ struct Inbox {
     waker: Option<Waker>,
 }
 
-/// What the test asks of a view's camera.
 enum Command {
-    /// Read what the camera sees now.
     Look,
-    /// The paused view turned: the codes it holds, placed anew.
     Layout(Vec<DetectedBarcode>),
-    Fail {
-        code: String,
-        message: String,
-    },
+    Fail { code: String, message: String },
 }
 
 impl FakeCamera {
@@ -162,13 +112,10 @@ impl FakeCamera {
         lock(&self.0)
     }
 
-    /// What `Scanner.access()` says.
     pub(crate) fn access(&self) -> CameraAccess {
         self.camera().access
     }
 
-    /// Asks the user, when the app may still ask: what the camera's access
-    /// is then.
     pub(crate) fn ask(&self) -> CameraAccess {
         let mut camera = self.camera();
         if camera.access == CameraAccess::NotDetermined {
@@ -208,7 +155,6 @@ impl FakeCamera {
         self.camera().in_view.clone()
     }
 
-    /// Sends `command` to the views whose camera `to` picks: how many.
     fn send(&self, to: impl Fn(&Status) -> bool, command: impl Fn() -> Command) -> usize {
         let wakers: Vec<Option<Waker>> = self
             .camera()
@@ -229,7 +175,6 @@ impl FakeCamera {
 
 impl Fake for FakeCamera {
     fn install(&self) {
-        // A new app: what an earlier one saw and set is gone.
         *self.camera() = Camera::default();
         *INSTALLED.write().unwrap_or_else(|e| e.into_inner()) = Some(self.clone());
     }
@@ -316,8 +261,6 @@ fn access_of(args: &[JsonValue]) -> Result<CameraAccess, String> {
     }
 }
 
-/// What the test says the device's cameras can do: what it leaves out as
-/// a phone's are (a light on the back, a zoom to 4, a front camera).
 fn device_of(arg: Option<&JsonValue>) -> Result<Device, String> {
     let Some(json) = arg.filter(|json| json.is_object()) else {
         return Err("the device must be an object: { torch?, maxZoom?, front? }".into());
@@ -344,11 +287,6 @@ fn device_of(arg: Option<&JsonValue>) -> Result<Device, String> {
     Ok(device)
 }
 
-/// The codes a test gives, as `onScan` gives them: a `rawValue`; a
-/// `format`, `"qr_code"` when left out; `bytes` as an array of numbers or
-/// a `Uint8Array`, the text's UTF-8 when left out; `gs1`, false when left out; a
-/// `sequence`, none when left out; a `boundingBox` and `points` in the
-/// view's points, the box around the points when only they are given.
 fn codes_of(arg: Option<&JsonValue>) -> Result<Vec<InView>, String> {
     let codes = arg
         .and_then(JsonValue::as_array)
@@ -380,7 +318,6 @@ fn codes_of(arg: Option<&JsonValue>) -> Result<Vec<InView>, String> {
         .collect()
 }
 
-/// The next command the test sent the view.
 async fn next(inbox: &Mutex<Inbox>) -> Command {
     poll_fn(|cx| {
         let mut inbox = lock(inbox);
@@ -395,9 +332,6 @@ async fn next(inbox: &Mutex<Inbox>) -> Command {
     .await
 }
 
-/// The camera's layer of a [`ScannerView`](crate::ScannerView) in a headless
-/// run: it reads what the test shows `fake`, in `region` of a view `size`
-/// points large.
 pub(crate) fn view_camera(
     fake: FakeCamera,
     props: &ScannerViewProps,
@@ -436,8 +370,6 @@ pub(crate) fn view_camera(
         let camera = camera.clone();
         cleanup(move || camera.fake.detach(id));
     }
-    // Told from tasks: after the element is in place, where its handlers
-    // hear it.
     {
         let camera = camera.clone();
         effect(move || {
@@ -483,7 +415,6 @@ pub(crate) fn view_camera(
         .into_element()
 }
 
-/// A view's camera on the fake.
 #[derive(Clone)]
 struct ViewCamera {
     fake: FakeCamera,
@@ -500,21 +431,13 @@ struct ViewCamera {
 
 #[derive(Default)]
 struct State {
-    /// The view runs the camera (`active`, the app in the foreground),
-    /// whether it started or not.
     wanted: bool,
     running: bool,
-    /// The camera the view scans with, or last asked for.
     facing: CameraFacing,
     paused: bool,
-    /// The camera started while paused: ready once the pause ends.
     ready_due: bool,
-    /// The codes read in the camera's last look, kept for a pause while it
-    /// is stopped; `None` before its first.
     frame: Option<Vec<DetectedBarcode>>,
-    /// The codes in view told, by format and bytes.
     seen: HashSet<(BarcodeFormat, Vec<u8>)>,
-    /// What the pause told.
     held: Vec<DetectedBarcode>,
 }
 
@@ -550,8 +473,6 @@ impl ViewCamera {
         self.fake.report(self.id, status);
     }
 
-    /// The view scans with the camera `facing`: a running camera starts
-    /// again with it.
     fn turn(&self, facing: CameraFacing) {
         let restart = self.state.with(|state| {
             let changed = state.facing != facing;
@@ -566,8 +487,6 @@ impl ViewCamera {
         }
     }
 
-    /// The camera starts (`running`), as the user lets it, or stops; a
-    /// start reads every code in view anew.
     fn run(&self, running: bool) {
         self.state.with(|state| state.wanted = running);
         if !running {
@@ -615,8 +534,6 @@ impl ViewCamera {
         self.look();
     }
 
-    /// The codes the camera reads now: those it sees, in the formats read
-    /// that this build reads, centered in the part read.
     fn readable(&self) -> Vec<DetectedBarcode> {
         let (width, height) = self.size.get_untracked();
         if !(width > 0.0 && height > 0.0) {
@@ -648,8 +565,6 @@ impl ViewCamera {
             .collect()
     }
 
-    /// Reads what the camera sees, if it runs and the view is not paused:
-    /// the codes not in view the look before are told.
     fn look(&self) {
         let codes = self.readable();
         let fresh = self.state.with(|state| {
@@ -671,8 +586,6 @@ impl ViewCamera {
         }
     }
 
-    /// The view holds what the camera saw last, and tells its codes; or
-    /// goes on, every code in view new again.
     fn pause(&self, paused: bool) {
         let held = self.state.with(|state| {
             if state.paused == paused {
@@ -706,7 +619,6 @@ impl ViewCamera {
         self.look();
     }
 
-    /// `onReady`'s event: what the camera the view scans with can do.
     fn ready(&self) -> ScannerViewEvent {
         let device = self.fake.device();
         let back = self.state.with(|state| state.facing) == CameraFacing::Back;

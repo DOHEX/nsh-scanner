@@ -18,7 +18,11 @@ to stderr, each image of that format where a reader missed a code or read one it
 
 ## How it counts
 
-- An image's codes are in the file beside it, as zxing-cpp's test runner reads them (`main.rs` tells how). A code is
+- An image's codes are in the file beside it, as zxing-cpp's test runner reads them: `name.toml` (`Format`, and
+  `TextPlain`, `TextEscaped` or `TextHex` for each `[[symbol]]`), else `name.txt` (the text), else `name.bin`
+  (ZXing's: the text, a character for each byte), each looked for after cutting the name at its last `-`, `_` or `!`
+  too. The `.toml` files are read as loosely as zxing-cpp's own reader reads them: control characters in strings (a
+  GS1 code's GS) and keys without a value. Sets named `none-*` or `falsepositives-*` hold no code. A code is
   read when a code the reader read has its format and its text (or its bytes, for `TextHex`); a code read that matches
   none is *wrong*: misread, or a code the image does not hold.
 - The images are read upright, as a camera's frames are, for their set's format only (`multi-*` and the sets without a
@@ -29,10 +33,27 @@ to stderr, each image of that format where a reader missed a code or read one it
   UPC-E code's 8 digits or the UPC-A or EAN-13 they stand for, a Codabar code with its start and stop characters or
   without.
 - Left out: sets of formats nsh-scanner does not read, EAN add-ons and extended Code 39 sets (`*ext*`), and ZXing's
-  Macro PDF417 set (`pdf417-4`), whose images each hold a part of one text.
+  Macro PDF417 set (`pdf417-4`), whose images each hold a part of one text, and ZXing's multi sets, which tell no
+  codes per image.
 - `test/samples` is zxing-cpp's own regression set, grown from images it once read wrongly: it favours zxing-cpp.
   ZXing's blackbox images are those rxing's readers were ported against. Both are photos, mostly taken with phones.
 - The times are of single images, mostly under 1 megapixel, on one core: compare them within a row only.
+
+## Live frames: `examples/bench.rs`
+
+The crate's `bench` example times the decoder on a camera's frames rather than on photo sets: a phone's 720 × 1280
+portrait view stored as the back camera stores it (1280 × 720, upright after a quarter turn clockwise), holding a
+photo of a code from `tests/fixtures/zxing`, scaled, on a textured background, and frames with no code, which are
+most of a scan's frames. It needs only the repository:
+
+```sh
+cargo run --release --example bench --features linear
+
+# On an Android device (aarch64), with the NDK's linker for the target:
+cargo build --release --example bench --features linear --target aarch64-linux-android
+adb push target/aarch64-linux-android/release/examples/bench tests/fixtures/zxing /data/local/tmp/
+adb shell /data/local/tmp/bench /data/local/tmp/zxing
+```
 
 ## Results, 2026-12-17
 

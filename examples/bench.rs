@@ -1,19 +1,3 @@
-//! How long the decoder takes on a camera's frames, and how many it reads.
-//!
-//! Each frame is a phone's 720 × 1280 portrait view stored as the back
-//! camera stores it (1280 × 720, upright after a quarter turn clockwise):
-//! a photo of a code from `tests/fixtures/zxing`, scaled, on a textured
-//! background; and frames with no code, which are most of a scan's frames.
-//!
-//! ```sh
-//! cargo run --release --example bench --features linear
-//!
-//! # On an Android device (aarch64), with the NDK's linker for the target:
-//! cargo build --release --example bench --features linear --target aarch64-linux-android
-//! adb push target/aarch64-linux-android/release/examples/bench tests/fixtures/zxing /data/local/tmp/
-//! adb shell /data/local/tmp/bench /data/local/tmp/zxing
-//! ```
-
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -22,14 +6,10 @@ use std::{
 use image::{GrayImage, Luma, imageops};
 use nsh_scanner::{BarcodeFormat, Decoder, DecoderOptions, Effort, LumaImage, Region, Rotation};
 
-/// The portrait view's size.
 const VIEW: (u32, u32) = (720, 1280);
-/// A scan area of the view: the middle 80% across, 44% down.
 const SCAN_AREA: Region = Region::new(0.1, 0.28, 0.8, 0.44);
-/// Times each frame is decoded.
 const RUNS: usize = 3;
 
-/// The formats a shop's or a ticket's scanner looks for.
 const COMMON: [BarcodeFormat; 7] = [
     BarcodeFormat::QrCode,
     BarcodeFormat::Ean13,
@@ -40,12 +20,9 @@ const COMMON: [BarcodeFormat; 7] = [
     BarcodeFormat::Code39,
 ];
 
-/// Frames of one kind, with the format their codes are in.
 struct Set {
     name: &'static str,
     format: BarcodeFormat,
-    /// The frames as stored, 1280 × 720, and the text each holds (none for
-    /// a frame without a code).
     frames: Vec<(GrayImage, Option<String>)>,
 }
 
@@ -110,7 +87,6 @@ fn main() {
     }
 }
 
-/// How many `frames` read as their text, and the time of each decode.
 fn run(decoder: &mut Decoder, frames: &[(GrayImage, Option<String>)]) -> (usize, Vec<Duration>) {
     let mut read = 0;
     let mut times = Vec::with_capacity(frames.len() * RUNS);
@@ -133,7 +109,6 @@ fn run(decoder: &mut Decoder, frames: &[(GrayImage, Option<String>)]) -> (usize,
     (read, times)
 }
 
-/// The photos in `dir` with their texts.
 fn photos(dir: &Path) -> Vec<(GrayImage, String)> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
@@ -150,7 +125,6 @@ fn photos(dir: &Path) -> Vec<(GrayImage, String)> {
         .collect()
 }
 
-/// Each photo `scale` times its size in the middle of a view, stored.
 fn frames(photos: &[(GrayImage, String)], scale: u32) -> Vec<(GrayImage, Option<String>)> {
     photos
         .iter()
@@ -166,8 +140,6 @@ fn frames(photos: &[(GrayImage, String)], scale: u32) -> Vec<(GrayImage, Option<
         .collect()
 }
 
-/// A portrait view with no code: a gradient with noise and soft blobs,
-/// different for each `seed`.
 fn view(seed: u64) -> GrayImage {
     let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut next = move || {
@@ -199,8 +171,6 @@ fn view(seed: u64) -> GrayImage {
     })
 }
 
-/// `view` as the back camera stores it: turned a quarter counterclockwise,
-/// so that a quarter turn clockwise stands it upright.
 fn stored(view: &GrayImage) -> GrayImage {
     imageops::rotate270(view)
 }

@@ -21,17 +21,12 @@ const variants: Record<ButtonVariant, { class: string; tone: IconTone }> = {
   },
 };
 
-// Heights are the touch targets: 44pt, 48dp (default), 56.
 const sizes: Record<ButtonSize, string> = {
   sm: "min-h-11 px-4",
   md: "min-h-12 px-5",
   lg: "min-h-14 px-6",
 };
 
-/**
- * A labelled action. Pressing scales it to the theme's `press-scale` and deepens its background;
- * the caller places it (width, margin), never colors it.
- */
 export function Button(props: {
   children: string;
   onPress: () => void;

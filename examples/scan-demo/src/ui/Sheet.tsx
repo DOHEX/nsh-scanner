@@ -1,10 +1,6 @@
 import { type JSX, Text, View } from "nsh";
 import { Sheet as BaseSheet } from "nsh/base";
 
-/**
- * A sheet rising from the bottom edge over a dimmed backdrop: a titled panel that closes with a swipe
- * down, a press on the backdrop or the back button. The app owns `open` and follows `onOpenChange`.
- */
 export function Sheet(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;

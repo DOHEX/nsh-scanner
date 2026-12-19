@@ -1,8 +1,3 @@
-//! The decoder on whatever a caller may give it: any image size, row
-//! padding, turn and region (empty, outside the image, negative, not a
-//! number), with every format at either effort. It never panics, and what
-//! it finds lies within the upright image.
-
 use nsh_scanner::{BarcodeFormat, Decoder, DecoderOptions, Effort, LumaImage, Region, Rotation};
 use proptest::prelude::*;
 
@@ -22,8 +17,6 @@ const ALL_FORMATS: [BarcodeFormat; 13] = [
     BarcodeFormat::UpcE,
 ];
 
-/// A region's edge or size: mostly near the image, sometimes far out of
-/// it, or no number at all.
 fn fraction() -> impl Strategy<Value = f32> {
     prop_oneof![
         8 => -0.5f32..1.5,
@@ -48,12 +41,9 @@ fn rotation() -> impl Strategy<Value = Rotation> {
     ]
 }
 
-/// An image's width, height, row stride and bytes: noise, or blocks of
-/// black and white the readers' detectors take for parts of codes.
 fn image() -> impl Strategy<Value = (u32, u32, usize, Vec<u8>)> {
     (1u32..48, 1u32..48, 0usize..4, 1usize..6).prop_flat_map(|(width, height, padding, block)| {
         let stride = width as usize + padding;
-        // The last row may end at its last pixel.
         let len = (height as usize - 1) * stride + width as usize;
         let noise = prop::collection::vec(any::<u8>(), len).boxed();
         let blocks = prop::collection::vec(any::<bool>(), len.div_ceil(block))
@@ -91,7 +81,6 @@ proptest! {
                 .with_region(Region::new(x, y, w, h)),
         );
         let (upright_width, upright_height) = image.upright_size();
-        // Twice: the second image reads with the buffers the first left.
         for _ in 0..2 {
             for code in decoder.decode(&image) {
                 for point in &code.points {
