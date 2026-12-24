@@ -57,7 +57,7 @@ which adds it to your app's `nsh.json`:
 ```json
 {
   "dependencies": {
-    "nsh-scanner": "^0.2.0"
+    "nsh-scanner": "^0.3.0"
   }
 }
 ```
@@ -70,7 +70,7 @@ Only QR codes are built in by default. Turn on the other formats with the crate'
 ```json
 {
   "dependencies": {
-    "nsh-scanner": { "version": "^0.2.0", "features": ["linear"] }
+    "nsh-scanner": { "version": "^0.3.0", "features": ["linear"] }
   }
 }
 ```
@@ -394,6 +394,7 @@ same on every platform and with any features, so it covers Android and iOS too.
 
 | nsh-scanner | NSH (`nsh-core`) | Rust |
 |---|---|---|
+| 0.3 | 0.11 | 1.97 (`nsh-core`'s) |
 | 0.2 | 0.10 | 1.97 (`nsh-core`'s) |
 | 0.1 | 0.9 | 1.97 (`nsh-core`'s) |
 

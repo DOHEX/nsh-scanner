@@ -4,7 +4,7 @@
 [tools]
 # The nsh CLI the demo app is checked, built and tested with: one minor
 # with nsh-core in Cargo.toml.
-"github:longbridge/nsh" = "0.10.1"
+"github:longbridge/nsh" = "0.11.0"
 # Conventional Commits checks: `cog verify` for PR titles (cog.toml; CI's
 # "PR title" workflow), and lefthook's pre-commit hook (lefthook.yml), set up
 # once with `lefthook install`.

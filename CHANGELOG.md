@@ -22,6 +22,8 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ### Changed
 
+- Needs NSH 0.11: `nsh-core`, `nsh-platform-android` and `nsh-platform-ios`
+  0.11. An app on NSH 0.10 stays on nsh-scanner 0.2.
 - Codes are told apart by their format and `bytes`, not their text: two binary
   codes that read as one text are two codes.
 - TS that builds a `DetectedBarcode` itself, such as an app's tests, gives its

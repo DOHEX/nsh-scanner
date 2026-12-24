@@ -9,7 +9,7 @@ scans on the side should not lose those devices for it.
 
 So the library declares `android.hardware.camera.any`, `android.hardware.camera` and
 `android.hardware.camera.autofocus` with `android:required="false"`. NSH 0.9's crate metadata
-(`[package.metadata.nsh.android]`) has no key for features, nor have NSH 0.10's and `nsh.json`, but the manifest of an
+(`[package.metadata.nsh.android]`) has no key for features, nor have NSH 0.10's, 0.11's and `nsh.json`, but the manifest of an
 Android library (AAR) a crate lists joins the app's, features included. `android/nsh-scanner.jar` becomes
 `android/nsh-scanner.aar`: the same classes as its `classes.jar`, and `android/AndroidManifest.xml` (package
 `nsh.scanner`, `minSdkVersion` 26). `android/build.sh` builds it at a fixed date, as
@@ -24,8 +24,8 @@ with the wider `required` (Gradle's rule), so an app that needs one lists its ow
 
 - Leaving it to apps: every app would lose the devices first, then learn why from the store.
 - A second, manifest-only AAR beside the jar: two files for one library, where an AAR already holds both.
-- Asking NSH for a `features` key in the crate metadata: the right shape later, but an AAR does it with NSH 0.9 and
-  0.10.
+- Asking NSH for a `features` key in the crate metadata: the right shape later, but an AAR does it with NSH 0.9 through
+  0.11.
 - Declaring only `android.hardware.camera.any`: the stores still imply `android.hardware.camera` from the
   permission; only an explicit `android.hardware.camera` with `required="false"` stops that.
 
