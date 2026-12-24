@@ -1,7 +1,7 @@
 [package]
 name = "nsh-scanner"
 description = "Live barcode and QR code scanning for Native Shell (NSH) apps, as an nshm: the camera's preview in the layout, codes decoded in Rust."
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 # nsh-core 0.11's: no lower is possible. CI checks it.
 rust-version = "1.97"

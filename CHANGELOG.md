@@ -7,6 +7,8 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Added
 
 - Each code's `bytes` (a `Uint8Array`; `Vec<u8>` in Rust), as they were
