@@ -415,9 +415,9 @@ PR titles follow [Conventional Commits](https://www.conventionalcommits.org), si
 `main`: CI checks them with cocogitto (`cog verify`), and `lefthook install` adds a pre-commit hook that runs
 `cargo fmt --check`.
 
-To try the iOS camera on a device without a Mac, run the "iOS Demo Package" workflow from the Actions tab: its
-artifact is the demo as an unsigned `.ipa`, which a sideloading tool (Sideloadly, AltStore) signs with your Apple ID and
-installs.
+To try the demo app without building locally, run the "Android Demo Package" (`.apk`), "iOS Demo Package" (unsigned
+`.ipa` for Sideloadly / AltStore), or "Desktop Demo Package" (`macOS`, `Linux`, `Windows`) workflow from the Actions
+tab.
 
 Camera capture, permissions, preview surfaces, and Android manifest metadata are provided by
 [`nsh-camera-kit`](https://github.com/DOHEX/nsh-camera-kit).

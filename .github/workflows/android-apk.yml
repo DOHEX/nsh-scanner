@@ -1,0 +1,106 @@
+name: Android Demo Package
+
+# The demo app as an arm64-v8a .apk, verifying that nsh-scanner's transitive
+# nsh-camera-kit metadata merges CAMERA permission and non-required camera
+# features into the APK manifest. Run by hand from the Actions tab; also on
+# pull requests that change the camera integration.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - src/view.rs
+      - src/module.rs
+      - Cargo.toml
+      - nsh.json
+      - rust-toolchain.toml
+      - mise.toml
+      - .github/workflows/android-apk.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  apk:
+    name: Android .apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: examples/scan-demo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install GTK4 development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      # Rust (rust-toolchain.toml) and the nsh CLI mise.toml names.
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+      - run: rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-targets: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            examples/scan-demo/target
+            examples/scan-demo/.nsh
+            ~/.cache/nsh
+          key: android-apk-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
+          restore-keys: android-apk-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-
+      - run: nsh component add android
+      - name: Package Android APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          nsh package --target android --abi arm64-v8a -o out
+      - name: Verify merged APK manifest
+        run: |
+          set -eu
+          apk="$(find out -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$apk" || { echo "no .apk in out/"; ls -la out; exit 1; }
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          aapt2="$(ls -d "$sdk"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+          test -n "$aapt2" || { echo "no aapt2 in '$sdk/build-tools'"; exit 1; }
+          tree="$(mktemp)"
+          trap 'rm -f "$tree"' EXIT
+          "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" >"$tree"
+          element_with_name() {
+            awk -v element="$1" -v name="$2" '
+              /E: / { inside = ($2 == element) }
+              inside && index($0, ":name(") && index($0, "\"" name "\"") { found = 1; capture = 1; next }
+              capture && /E: / { capture = 0 }
+              capture && index($0, ":required(") { print $NF; capture = 0 }
+              END { if (!found) exit 1 }
+            ' "$tree"
+          }
+          element_with_name uses-permission android.permission.CAMERA >/dev/null || {
+            echo "error: APK does not declare android.permission.CAMERA" >&2
+            exit 1
+          }
+          for feature in android.hardware.camera.any android.hardware.camera android.hardware.camera.autofocus; do
+            required="$(element_with_name uses-feature "$feature")" || {
+              echo "error: APK does not declare $feature" >&2
+              exit 1
+            }
+            case "$required" in
+              *:required\(0x0101028e\)=false) ;;
+              *)
+                echo "error: $feature is not declared android:required=\"false\" (found: ${required:-none})" >&2
+                exit 1
+                ;;
+            esac
+          done
+          cp "$apk" scan-demo-arm64-v8a.apk
+          ls -la scan-demo-arm64-v8a.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: scan-demo-android-apk
+          path: examples/scan-demo/scan-demo-arm64-v8a.apk
+          retention-days: 14

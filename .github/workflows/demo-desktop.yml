@@ -1,0 +1,138 @@
+name: Desktop Demo Package
+
+# On-demand desktop packages of examples/scan-demo (macOS, Linux, Windows)
+# for trying the desktop camera backends locally.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Target desktop platform to package
+        type: choice
+        default: all
+        options:
+          - all
+          - macos
+          - linux
+          - windows
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  macos:
+    name: macOS .app
+    if: inputs.platform == 'all' || inputs.platform == 'macos'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: examples/scan-demo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-targets: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            examples/scan-demo/target
+            examples/scan-demo/.nsh
+            ~/.cache/nsh
+          key: desktop-macos-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
+          restore-keys: desktop-macos-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-
+      - run: nsh package --target macos --sign - -o out
+      - name: Archive macOS .app
+        run: |
+          app="$(find out -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$app" || { echo "no .app in out/"; ls -la out; exit 1; }
+          ditto -c -k --sequesterRsrc --keepParent "$app" scan-demo-macos-arm64.zip
+          ls -la scan-demo-macos-arm64.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: scan-demo-macos-arm64
+          path: examples/scan-demo/scan-demo-macos-arm64.zip
+          retention-days: 14
+
+  linux:
+    name: Linux .tar.gz
+    if: inputs.platform == 'all' || inputs.platform == 'linux'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: examples/scan-demo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install GTK4 development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-targets: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            examples/scan-demo/target
+            examples/scan-demo/.nsh
+            ~/.cache/nsh
+          key: desktop-linux-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
+          restore-keys: desktop-linux-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-
+      - run: nsh package --target linux -o out
+      - name: Locate Linux archive
+        run: |
+          archive="$(find out -maxdepth 1 -name '*.tar.gz' -print -quit)"
+          test -n "$archive" || { echo "no .tar.gz in out/"; ls -la out; exit 1; }
+          cp "$archive" scan-demo-linux-x86_64.tar.gz
+          ls -la scan-demo-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: scan-demo-linux-x86_64
+          path: examples/scan-demo/scan-demo-linux-x86_64.tar.gz
+          retention-days: 14
+
+  windows:
+    name: Windows .zip
+    if: inputs.platform == 'all' || inputs.platform == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: examples/scan-demo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-targets: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            examples/scan-demo/target
+            examples/scan-demo/.nsh
+            ~/.cache/nsh
+          key: desktop-windows-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
+          restore-keys: desktop-windows-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-
+      - run: nsh package --target windows -o out
+      - name: Locate Windows archive
+        run: |
+          archive="$(find out -maxdepth 1 -name '*.zip' -print -quit)"
+          test -n "$archive" || { echo "no .zip in out/"; ls -la out; exit 1; }
+          cp "$archive" scan-demo-windows-x86_64.zip
+          ls -la scan-demo-windows-x86_64.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: scan-demo-windows-x86_64
+          path: examples/scan-demo/scan-demo-windows-x86_64.zip
+          retention-days: 14
