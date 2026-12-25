@@ -2,10 +2,19 @@
   "version": 2,
   "packages": [
     {
+      "name": "nsh-camera-kit",
+      "version": "0.1.0",
+      "path": "../../../nsh-camera-kit",
+      "module": "nsh-camera-kit"
+    },
+    {
       "name": "nsh-scanner",
       "version": "0.3.0",
       "path": "../..",
-      "module": "nsh-scanner"
+      "module": "nsh-scanner",
+      "dependencies": [
+        "nsh-camera-kit"
+      ]
     }
   ]
 }

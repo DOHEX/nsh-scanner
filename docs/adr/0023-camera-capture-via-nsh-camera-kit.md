@@ -10,7 +10,7 @@ Supersedes ADR 0001 (in-crate camera layers), ADR 0006 (YUV color frame copy and
 
 1. **Depend on `nsh-camera-kit` for all camera hardware, permissions, preview, and geometry**:
    - `Scanner::available`, `Scanner::access`, and `Scanner::request_access` delegate to `nsh_camera_kit::Camera`.
-   - `ScannerView` composes `nsh_camera_kit::CameraSession` and `nsh_camera_kit::camera_view()` (with `CameraViewFit::Cover` and `CameraViewMirror::Auto`), and forwards platform component registration via `nsh_camera_kit::register_{android,ios,linux,macos}_components`.
+   - `ScannerView` composes `nsh_camera_kit::CameraSession` and `nsh_camera_kit::camera_view()` (with `CameraViewFit::Cover` and `CameraViewMirror::Auto`), and links `nsh-camera-kit`'s native preview components transitively via `nsh.json` (`"exports": {}` + `"dependencies"`), requiring zero `nsh-platform-*` dependencies or `#[native_components(...)]` forwarding stubs in `nsh-scanner`.
    - Android manifest permissions/features and Apple `Info.plist`/entitlements are inherited transitively from `nsh-camera-kit`'s `[package.metadata.nsh]` metadata; `nsh-scanner` drops `android/`, `src/android.rs`, `src/ios.rs`, `src/orientation.rs`, `src/throttle.rs`, and `src/picture.rs`.
 2. **Consume zero-copy luma planes and `ViewfinderGeometry`**:
    - `ScannerView` subscribes to `session.on_frame(...)` and reads `Frame::luma_plane()` directly without copying full-frame YUV or chroma planes (falling back to `Frame::crop_luma_into` only for non-unit pixel strides or non-YUV formats).
