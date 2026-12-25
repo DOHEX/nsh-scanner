@@ -9,7 +9,7 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ### Added
 
-- Desktop camera scanning on macOS and Linux via `nsh-camera-kit`.
+- Desktop camera scanning on macOS, Linux, and Windows via `nsh-camera-kit`.
 
 ### Changed
 

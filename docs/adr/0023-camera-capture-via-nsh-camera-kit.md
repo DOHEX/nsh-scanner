@@ -23,6 +23,6 @@ Supersedes ADR 0001 (in-crate camera layers), ADR 0006 (YUV color frame copy and
 ## Consequences
 
 - `nsh-scanner` focuses solely on barcode/QR decoding, deduplication, `<ScanArea>` cropping, and its scanner UX API, with zero Java/JNI/Objective-C camera code.
-- Desktop macOS and Linux cameras work out of the box through `nsh-camera-kit` in addition to Android and iOS.
+- Desktop macOS, Linux, and Windows cameras work out of the box through `nsh-camera-kit` in addition to Android and iOS.
 - Per-frame memory bandwidth drops significantly because only the cropped `<ScanArea>` luma bytes are copied to the decoder thread, with no chroma copying or YUV-to-RGBA conversion.
 - On a fast pan at the instant of pausing, the frozen native preview shows the latest preview frame at full preview resolution while `onPaused` reports codes thoroughly re-decoded from the most recent analyzed frame.

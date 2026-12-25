@@ -18,7 +18,7 @@ views, so the scanner fits your app's design instead of the other way round.
 
 ## Features
 
-- **Live camera preview** in your layout (via [`nsh-camera-kit`](https://github.com/DOHEX/nsh-camera-kit): Camera2 on Android, AVFoundation on iOS and macOS, V4L2/PipeWire on Linux), filling the view like a photo app's
+- **Live camera preview** in your layout (via [`nsh-camera-kit`](https://github.com/DOHEX/nsh-camera-kit): Camera2 on Android, AVFoundation on iOS and macOS, V4L2 on Linux, Media Foundation on Windows), filling the view like a photo app's
   viewfinder.
 - **13 formats**: QR, Aztec, Data Matrix, PDF417, Code 128/39/93, Codabar, EAN-13/8, ITF, UPC-A/E. Only QR is built
   in by default; the others are [Cargo features](#formats), so an app carries only the decoders it reads.
@@ -41,8 +41,8 @@ views, so the scanner fits your app's design instead of the other way round.
 |---|---|---|
 | Android (API 26+) | Back or front camera (Camera2 via `nsh-camera-kit`) | `true` on devices with a camera |
 | iOS (15+) | Back or front camera (AVFoundation via `nsh-camera-kit`) | `true` on iPhones and iPads; `false` in the simulator and on Mac Catalyst |
-| macOS / Linux | Built-in or external camera (via `nsh-camera-kit`) | `true` when a camera is attached |
-| Windows, web | Shows only its children; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
+| macOS / Linux / Windows | Built-in or external camera (via `nsh-camera-kit`) | `true` when a camera is attached |
+| Web | Shows only its children; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
 | `nsh test` (headless) | A fake camera that tests control ([Testing](#testing)) | `true` |
 
 ## Quick start

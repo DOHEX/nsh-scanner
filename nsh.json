@@ -1,8 +1,6 @@
 {
   "exports": {},
   "dependencies": {
-    "nsh-camera-kit": {
-      "path": "../nsh-camera-kit"
-    }
+    "nsh-camera-kit": "^0.1.0"
   }
 }

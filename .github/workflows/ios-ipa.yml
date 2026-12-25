@@ -13,8 +13,10 @@ on:
         required: true
   pull_request:
     paths:
-      - src/ios.rs
-      - src/orientation.rs
+      - src/view.rs
+      - src/module.rs
+      - Cargo.toml
+      - nsh.json
       - mise.toml
       - .github/workflows/ios-ipa.yml
 

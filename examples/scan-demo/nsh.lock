@@ -4,7 +4,9 @@
     {
       "name": "nsh-camera-kit",
       "version": "0.1.0",
-      "path": "../../../nsh-camera-kit",
+      "source": "crates.io",
+      "checksum": "sha256-e18ca0cc9462280865bc8fde2c2f916cc2da457c01984046bc681ca3ed962e77",
+      "dir": "nsh-camera-kit/0.1.0",
       "module": "nsh-camera-kit"
     },
     {
