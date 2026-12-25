@@ -1,26 +1,31 @@
 # The PR title becomes the squash commit's message on main, which release-plz
 # reads for the next version (docs/releasing.md), so it must follow
 # Conventional Commits. Runs again when the title is edited.
-name: PR title
+name: PR Title
 
 on:
   pull_request:
-    types: [opened, edited, synchronize]
+    types: [opened, edited, reopened, synchronize]
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   conventional-commits:
     name: Conventional Commits
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       # cog reads cog.toml.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       # Only cocogitto, at the version mise.toml names.
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
         with:
           install_args: cocogitto
       # cog verify reads git's user.name and user.email, which the runner

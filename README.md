@@ -415,7 +415,7 @@ PR titles follow [Conventional Commits](https://www.conventionalcommits.org), si
 `main`: CI checks them with cocogitto (`cog verify`), and `lefthook install` adds a pre-commit hook that runs
 `cargo fmt --check`.
 
-To try the iOS camera on a device without a Mac, run the "iOS demo package" workflow from the Actions tab: its
+To try the iOS camera on a device without a Mac, run the "iOS Demo Package" workflow from the Actions tab: its
 artifact is the demo as an unsigned `.ipa`, which a sideloading tool (Sideloadly, AltStore) signs with your Apple ID and
 installs.
 
