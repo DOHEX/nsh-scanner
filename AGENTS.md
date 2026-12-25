@@ -2,8 +2,8 @@
 
 `nsh-scanner` is an [nshm](https://nsh.dev/docs/nshm.md): a Rust crate that gives Native Shell (NSH) apps a live
 camera `ScannerView`, a `ScanArea` for the part read, and a `Scanner` module for camera access. Codes are decoded in
-Rust with rxing. The library draws nothing over the camera. The cameras are Android's Camera2 and iOS's AVFoundation (ADR 0011);
-headless `nsh test` uses a fake camera. The [README](README.md) documents the API.
+Rust with rxing. The library draws nothing over the camera. Camera capture, permissions, preview surfaces, and coordinate
+projection come from `nsh-camera-kit` (ADR 0023); headless `nsh test` uses a fake camera. The [README](README.md) documents the API.
 
 ## Before changing code
 
@@ -15,11 +15,8 @@ headless `nsh test` uses a fake camera. The [README](README.md) documents the AP
 
 ## Layout
 
-- `src/`: the crate. `view.rs` and `module.rs` are the TSX surface, `decode.rs` and `format.rs` the decoder,
-  `pipeline.rs` frames to codes, `android.rs` and `ios.rs` the cameras (`orientation.rs` the iOS turns, tested on
-  every host), `fake.rs` the headless camera.
-- `android/java/`: the camera's Java classes; `android/AndroidManifest.xml`: the camera features the app's manifest
-  gets; `android/nsh-scanner.aar` is their committed build (ADR 0007, 0013).
+- `src/`: the crate. `view.rs` and `module.rs` are the TSX surface (backed by `nsh-camera-kit`), `decode.rs` and `format.rs` the decoder,
+  `pipeline.rs` frames to codes, `geometry.rs` `ViewfinderGeometry` projection helpers, `fake.rs` the headless camera.
 - `tests/`, `tests/fixtures/`: integration tests and images. `examples/scan-demo/`: a complete TSX app.
 - `bench/`: how many codes the decoder reads in photo sets, beside zxing-cpp (ADR 0015); its own crate, outside CI.
 
@@ -38,8 +35,6 @@ cargo test --locked --all-features
   (`rustup target add aarch64-linux-android`; no NDK needed for clippy).
 - iOS-only code: `cargo clippy --target aarch64-apple-ios --locked -- -D warnings` (and `aarch64-apple-ios-sim`), on
   a Mac with Xcode; CI's iOS job runs both.
-- After changing `android/java` or `android/AndroidManifest.xml`, run `android/build.sh` and commit the AAR with them
-  (`--check` verifies).
 - Demo: `nsh check`, `nsh build`, `nsh test` in `examples/scan-demo` (needs the `nsh` CLI `mise.toml` pins:
   `mise install`; CI installs the same). An NSH upgrade moves it there, with `nsh-core`.
 

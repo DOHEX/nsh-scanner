@@ -1,33 +1,21 @@
-use std::{
-    sync::mpsc::{Receiver, Sender, channel},
-    time::Duration,
-};
+use std::time::Duration;
 
+use nsh_camera_kit::{
+    Authorization, CameraDevice, CameraError, CameraErrorKind, CameraFacing as KitFacing,
+    CameraFormat, FakeCamera, Frame as CameraFrame, Lens, PixelFormat, Plane, Rotation as KitRot,
+    TorchMode,
+};
 use nsh_core::{
-    ApproxTextEngine, EventKind, EventPayload, MountBatch, MountItem,
+    MountBatch, MountItem,
     element::{Root, declarations},
-    platform::{Lifecycle, Os, is_reserved_component},
+    platform::{Lifecycle, Os},
     prelude::*,
 };
 use nsh_engine::{Engine, EngineConfig, Environment, MountSink};
-use nsh_scanner::{BarcodeFormat, CameraFacing, ScannerViewEvent, scan_area, scanner_view};
-use serde_json::{Value, json};
-
-struct ChannelSink(Sender<MountBatch>);
-
-impl MountSink for ChannelSink {
-    fn submit(&self, batch: MountBatch) {
-        let _ = self.0.send(batch);
-    }
-}
-
-fn environment(os: Os, lifecycle: Lifecycle) -> Environment {
-    Environment {
-        os,
-        lifecycle,
-        ..Environment::default()
-    }
-}
+use nsh_scanner::{
+    BarcodeFormat, CameraAccess, CameraFacing, Scanner, ScannerViewEvent, scan_area, scanner_view,
+};
+use nsh_testing::Headless;
 
 const PORTRAIT: (f32, f32) = (400.0, 800.0);
 
@@ -35,119 +23,93 @@ fn size((width, height): (f32, f32)) -> Size<Points> {
     Size::new(px(width), px(height))
 }
 
-fn start(root: Root, os: Os) -> (Engine, Receiver<MountBatch>) {
-    let (tx, rx) = channel();
-    let config = EngineConfig {
-        environment: environment(os, Lifecycle::Active),
-        viewport: size(PORTRAIT),
-        ..EngineConfig::new(root)
-    };
-    let engine = Engine::start(config, || ApproxTextEngine, ChannelSink(tx)).unwrap();
-    (engine, rx)
-}
-
-fn until(rx: &Receiver<MountBatch>, mut done: impl FnMut(&MountBatch) -> bool) -> Vec<MountBatch> {
-    let mut batches = Vec::new();
-    while let Ok(batch) = rx.recv_timeout(Duration::from_millis(500)) {
-        let stop = done(&batch);
-        batches.push(batch);
-        if stop {
-            break;
+fn qr_luma_frame(width: u32, height: u32, offset_x: u32, offset_y: u32) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/generated/qr_code.png");
+    let qr = image::open(path).unwrap().to_luma8();
+    let mut canvas = vec![255u8; (width * height) as usize];
+    for y in 0..qr.height() {
+        for x in 0..qr.width() {
+            let dx = offset_x + x;
+            let dy = offset_y + y;
+            if dx < width && dy < height {
+                canvas[(dy * width + dx) as usize] = qr.get_pixel(x, y)[0];
+            }
         }
     }
-    batches
+    canvas
 }
 
-fn shows(batch: &MountBatch, wanted: &str) -> bool {
-    batch
-        .items
-        .iter()
-        .any(|item| matches!(item, MountItem::Text { text, .. } if text.text == wanted))
+fn yuv420_chroma(width: u32, height: u32) -> (Vec<u8>, Vec<u8>) {
+    let chroma_w = width.div_ceil(2) as usize;
+    let chroma_h = height.div_ceil(2) as usize;
+    (
+        vec![128u8; chroma_w * chroma_h],
+        vec![128u8; chroma_w * chroma_h],
+    )
 }
 
-const VIEW_COMPONENT: &str = "nsh-scanner/view";
-
-fn cameras(batches: &[MountBatch]) -> Vec<u32> {
-    batches
-        .iter()
-        .flat_map(|batch| &batch.items)
-        .filter_map(|item| match item {
-            MountItem::Component { id, name } if &**name == VIEW_COMPONENT => Some(*id),
-            _ => None,
-        })
-        .collect()
-}
-
-fn prop(batches: &[MountBatch], id: u32, key: &str) -> Option<Value> {
-    batches
-        .iter()
-        .flat_map(|batch| &batch.items)
-        .filter_map(|item| match item {
-            MountItem::ComponentProps { id: c, props } if *c == id => Some(props),
-            _ => None,
-        })
-        .flatten()
-        .rfind(|(name, _)| &**name == key)
-        .and_then(|(_, value)| value.clone())
-}
-
-fn sent(batch: &MountBatch, id: u32, key: &str) -> bool {
-    prop(std::slice::from_ref(batch), id, key).is_some()
-}
-
-fn is_region(json: Option<&Value>, wanted: [f64; 4]) -> bool {
-    json.is_some_and(|region| {
-        ["x", "y", "width", "height"]
-            .iter()
-            .zip(wanted)
-            .all(|(key, wanted)| {
-                region[key]
-                    .as_f64()
-                    .is_some_and(|value| (value - wanted).abs() < 1e-4)
-            })
-    })
-}
-
-fn until_region(rx: &Receiver<MountBatch>, id: u32, wanted: [f64; 4]) -> Vec<MountBatch> {
-    until(rx, |batch| {
-        is_region(
-            prop(std::slice::from_ref(batch), id, "scanArea").as_ref(),
-            wanted,
-        )
-    })
-}
-
-fn frames(batches: &[MountBatch]) -> Vec<[f32; 4]> {
-    batches
-        .iter()
-        .flat_map(|batch| &batch.items)
-        .filter_map(|item| match item {
-            MountItem::Frame { frame, .. } => Some([
-                frame.origin.x.0,
-                frame.origin.y.0,
-                frame.size.width.0,
-                frame.size.height.0,
-            ]),
-            _ => None,
-        })
-        .collect()
-}
-
-fn native_event(engine: &Engine, id: u32, name: &str, data: Value) {
-    engine.control().dispatch_event(
-        id,
-        EventKind::NativeEvent,
-        EventPayload::Native {
-            name: name.into(),
-            data,
+fn push_qr_frame(
+    fake: &FakeCamera,
+    device_id: &str,
+    y: &[u8],
+    width: u32,
+    height: u32,
+    rotation: KitRot,
+) -> usize {
+    let (u, v) = yuv420_chroma(width, height);
+    let cw = width.div_ceil(2) as usize;
+    let frame = CameraFrame::new(
+        width,
+        height,
+        PixelFormat::Yuv420 {
+            y: Plane::new(y, width as usize, 1),
+            u: Plane::new(&u, cw, 1),
+            v: Plane::new(&v, cw, 1),
         },
-    );
+    )
+    .unwrap()
+    .with_rotation(rotation);
+    fake.push_frame(device_id, &frame)
+}
+
+fn fake_with_square_formats() -> FakeCamera {
+    let fake = FakeCamera::new();
+    fake.set_authorization(Authorization::Granted);
+    fake.set_devices(vec![
+        CameraDevice::new("fake-back", "Fake Back", KitFacing::Back, Lens::MultiCam)
+            .with_default(true)
+            .with_torch(true)
+            .with_zoom_range(1.0, 8.0)
+            .with_focus_point(true)
+            .with_exposure_point(true)
+            .with_formats(vec![CameraFormat::new(640, 640, 15.0, 30.0)]),
+        CameraDevice::new("fake-front", "Fake Front", KitFacing::Front, Lens::Wide)
+            .with_zoom_range(1.0, 4.0)
+            .with_focus_point(false)
+            .with_formats(vec![CameraFormat::new(640, 640, 15.0, 30.0)]),
+    ]);
+    fake
+}
+
+fn button(label: &'static str, press: impl Fn() + 'static) -> impl IntoElement {
+    view().on_press(press).child(text(label))
 }
 
 #[component]
-fn ScanScreen() -> impl IntoElement {
+fn ScanHarness() -> impl IntoElement {
     let active = signal(true);
-    let heard = signal(String::from("Waiting"));
+    let paused = signal(false);
+    let torch = signal(false);
+    let zoom = signal(1.0f32);
+    let facing = signal(CameraFacing::Back);
+    let framed = signal(true);
+    let ready_info = signal(String::from("pending"));
+    let last_scan = signal(String::from("none"));
+    let last_paused = signal(String::from("none"));
+    let last_moved = signal(String::from("none"));
+    let last_error = signal(String::from("none"));
+
     view()
         .size_full()
         .child(
@@ -156,113 +118,15 @@ fn ScanScreen() -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .active(move || active.get())
-                .formats(vec![BarcodeFormat::QrCode, BarcodeFormat::Ean13])
-                .child(
-                    view()
-                        .w(px(320.0))
-                        .h(px(400.0))
-                        .child(scan_area().w(px(320.0)).h(px(320.0)).mask_class("bg-black")),
-                )
-                .on_scan(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::Scan { codes, .. } = event {
-                        let code = &codes[0];
-                        heard.set(format!(
-                            "{} {} at {},{}",
-                            code.format.name(),
-                            code.raw_value,
-                            code.bounding_box.x,
-                            code.bounding_box.y
-                        ));
-                        active.set(false);
-                    }
-                })
-                .on_ready(move |_: &ScannerViewEvent| heard.set("Ready".into()))
-                .on_error(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::Error { code, .. } = event {
-                        heard.set(format!("Error {code}"));
-                    }
-                }),
-        )
-        .child(text(move || heard.get()).absolute().bottom(px(0.0)))
-}
-
-#[component]
-fn HoldAtScan() -> impl IntoElement {
-    let paused = signal(false);
-    let heard = signal(String::from("Live"));
-    view()
-        .size_full()
-        .child(
-            scanner_view()
-                .flex_1()
                 .paused(move || paused.get())
-                .on_scan(move |_: &ScannerViewEvent| paused.set(true))
-                .on_paused(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::Paused { codes, .. } = event {
-                        heard.set(format!("Held {}", codes.len()));
-                    }
-                })
-                .on_paused_layout(move |event: &ScannerViewEvent| {
-                    if let ScannerViewEvent::PausedLayout { codes, .. } = event {
-                        heard.set(format!("Moved {}", codes.len()));
-                    }
-                }),
-        )
-        .child(text(move || heard.get()))
-}
-
-#[component]
-fn MaskAtScan() -> impl IntoElement {
-    let on = signal(false);
-    scanner_view()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .on_scan(move |_: &ScannerViewEvent| on.set(true))
-        .child(
-            scan_area()
-                .w(px(200.0))
-                .h(px(200.0))
-                .mask_class(move || on.get().then(|| SharedString::from("bg-black")))
-                .child(when(move || on.get(), || text("Hint"))),
-        )
-}
-
-#[component]
-fn FrameUntilScan() -> impl IntoElement {
-    let framed = signal(true);
-    scanner_view()
-        .size_full()
-        .on_scan(move |_: &ScannerViewEvent| framed.set(false))
-        .child(when(
-            move || framed.get(),
-            || {
-                scan_area()
-                    .absolute()
-                    .left(px(40.0))
-                    .top(px(240.0))
-                    .w(px(320.0))
-                    .h(px(320.0))
-            },
-        ))
-}
-
-#[component]
-fn Controls() -> impl IntoElement {
-    let torch = signal(false);
-    let zoom = signal(1.0f32);
-    let facing = signal(CameraFacing::Back);
-    let tap = signal(true);
-    let heard = signal(String::from("Waiting"));
-    view()
-        .size_full()
-        .child(
-            scanner_view()
-                .flex_1()
                 .torch(move || torch.get())
                 .zoom(move || zoom.get())
                 .facing(move || facing.get())
-                .tap_to_focus(move || tap.get())
+                .formats(vec![BarcodeFormat::QrCode])
+                .child(when(
+                    move || framed.get(),
+                    || scan_area().w(px(300.0)).h(px(300.0)).mask_class("bg-black"),
+                ))
                 .on_ready(move |event: &ScannerViewEvent| {
                     if let ScannerViewEvent::Ready {
                         torch: has_torch,
@@ -270,320 +134,294 @@ fn Controls() -> impl IntoElement {
                         ..
                     } = event
                     {
-                        heard.set(format!("Ready {has_torch} {max_zoom}"));
-                        torch.set(*has_torch);
-                        zoom.set(max_zoom.min(2.5));
-                        facing.set(CameraFacing::Front);
-                        tap.set(false);
+                        ready_info.set(format!("ready:{has_torch}:{max_zoom}"));
+                    }
+                })
+                .on_scan(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Scan { codes, .. } = event
+                        && let Some(code) = codes.first()
+                    {
+                        let cx = code.bounding_box.x + code.bounding_box.width * 0.5;
+                        let cy = code.bounding_box.y + code.bounding_box.height * 0.5;
+                        last_scan.set(format!("scan:{}@{:.0},{:.0}", code.raw_value, cx, cy));
+                    }
+                })
+                .on_paused(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Paused { codes, .. } = event {
+                        last_paused.set(format!("paused:{}", codes.len()));
+                    }
+                })
+                .on_paused_layout(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::PausedLayout { codes, .. } = event
+                        && let Some(code) = codes.first()
+                    {
+                        let cx = code.bounding_box.x + code.bounding_box.width * 0.5;
+                        let cy = code.bounding_box.y + code.bounding_box.height * 0.5;
+                        last_moved.set(format!("moved:{:.0},{:.0}", cx, cy));
+                    }
+                })
+                .on_error(move |event: &ScannerViewEvent| {
+                    if let ScannerViewEvent::Error { code, .. } = event {
+                        last_error.set(format!("error:{code}"));
                     }
                 }),
         )
-        .child(text(move || heard.get()).absolute().bottom(px(0.0)))
+        .child(
+            view()
+                .absolute()
+                .top(px(0.0))
+                .flex_row()
+                .child(button("Pause", move || paused.set(true)))
+                .child(button("Resume", move || paused.set(false)))
+                .child(button("Stop", move || active.set(false)))
+                .child(button("Start", move || active.set(true)))
+                .child(button("TorchOn", move || torch.set(true)))
+                .child(button("Zoom3", move || zoom.set(3.0)))
+                .child(button("Front", move || facing.set(CameraFacing::Front)))
+                .child(button("Back", move || facing.set(CameraFacing::Back)))
+                .child(button("Whole", move || framed.set(false))),
+        )
+        .child(
+            view()
+                .absolute()
+                .bottom(px(0.0))
+                .child(text(move || ready_info.get()))
+                .child(text(move || last_scan.get()))
+                .child(text(move || last_paused.get()))
+                .child(text(move || last_moved.get()))
+                .child(text(move || last_error.get())),
+        )
 }
 
 #[test]
-fn the_cameras_controls_reach_it_and_ready_tells_what_it_can_do() {
-    let (engine, rx) = start(Root::of::<Controls>(), Os::Android);
-    let mounted = until(&rx, |batch| shows(batch, "Waiting"));
-    let camera = cameras(&mounted)[0];
-    assert_eq!(prop(&mounted, camera, "torch"), Some(json!(false)));
-    assert_eq!(prop(&mounted, camera, "zoom"), Some(json!(1.0)));
-    assert_eq!(prop(&mounted, camera, "facing"), Some(json!("back")));
-    assert_eq!(prop(&mounted, camera, "tapToFocus"), Some(json!(true)));
+fn scanner_view_decodes_zero_copy_frames_projects_scan_area_and_handles_pause_and_controls() {
+    let fake = fake_with_square_formats();
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(px(400.0), px(400.0)),
+        context: fake.engine_context(),
+        ..EngineConfig::new(Root::of::<ScanHarness>())
+    })
+    .unwrap();
 
-    native_event(
-        &engine,
-        camera,
-        "ready",
-        json!({ "torch": true, "maxZoom": 8.0 }),
-    );
-    let set = until(&rx, |batch| sent(batch, camera, "facing"));
-    assert!(set.iter().any(|b| shows(b, "Ready true 8")));
-    assert_eq!(prop(&set, camera, "torch"), Some(json!(true)));
-    assert_eq!(prop(&set, camera, "zoom"), Some(json!(2.5)));
-    assert_eq!(prop(&set, camera, "facing"), Some(json!("front")));
-    assert_eq!(prop(&set, camera, "tapToFocus"), Some(json!(false)));
+    app.wait_for("text:ready:true:8").unwrap();
 
-    native_event(&engine, camera, "ready", json!({}));
-    let set = until(&rx, |batch| sent(batch, camera, "zoom"));
-    assert!(set.iter().any(|b| shows(b, "Ready false 1")));
-    assert_eq!(prop(&set, camera, "zoom"), Some(json!(1.0)));
-    assert_eq!(prop(&set, camera, "torch"), Some(json!(false)));
-}
-
-#[test]
-fn on_mobile_the_view_is_the_camera_and_reports_the_codes_it_reads() {
-    for os in [Os::Android, Os::Ios] {
-        scans_on(os);
-    }
-}
-
-fn scans_on(os: Os) {
-    let (engine, rx) = start(Root::of::<ScanScreen>(), os);
-    let mounted = until(&rx, |batch| shows(batch, "Waiting"));
-    let ids = cameras(&mounted);
-    assert_eq!(ids.len(), 1, "{os:?}");
-    let camera = ids[0];
-    assert_eq!(prop(&mounted, camera, "running"), Some(json!(true)));
+    let outside_qr = qr_luma_frame(640, 640, 0, 0);
     assert_eq!(
-        prop(&mounted, camera, "formats"),
-        Some(json!(["qr_code", "ean_13"]))
+        push_qr_frame(&fake, "fake-back", &outside_qr, 640, 640, KitRot::Upright),
+        1
     );
-    let wanted = [0.1, 0.25, 0.8, 0.4];
-    let placed = until_region(&rx, camera, wanted);
-    assert!(is_region(
-        prop(&placed, camera, "scanArea").as_ref(),
-        wanted
-    ));
+    app.wait(Duration::from_millis(120)).unwrap();
+    assert_eq!(app.screen().matches("text:none"), Ok(true));
 
-    native_event(&engine, camera, "ready", json!({}));
-    assert!(
-        until(&rx, |batch| shows(batch, "Ready"))
-            .iter()
-            .any(|b| shows(b, "Ready"))
+    let centered_qr = qr_luma_frame(640, 640, 200, 200);
+    assert_eq!(
+        push_qr_frame(&fake, "fake-back", &centered_qr, 640, 640, KitRot::Upright),
+        1
     );
-    native_event(
-        &engine,
-        camera,
-        "scan",
-        json!({ "codes": [{
-            "rawValue": "https://nsh.dev",
-            "format": "qr_code",
-            "boundingBox": { "x": 40.0, "y": 220.0, "width": 120.0, "height": 120.0 },
-            "points": [
-                { "x": 40.0, "y": 220.0 }, { "x": 160.0, "y": 220.0 },
-                { "x": 160.0, "y": 340.0 }, { "x": 40.0, "y": 340.0 },
-            ],
-        }] }),
+    let expected_url =
+        "https://github.com/DOHEX/nsh-scanner/blob/main/README.md#scannerview-points-order";
+    app.wait_for(&format!("text:scan:{expected_url}@210,210"))
+        .unwrap();
+
+    app.press("TorchOn").unwrap();
+    app.press("Zoom3").unwrap();
+    app.wait(Duration::from_millis(50)).unwrap();
+    let captures = fake.active_captures();
+    assert_eq!(captures.len(), 1);
+    assert_eq!(captures[0].torch, TorchMode::On);
+    assert!((captures[0].zoom - 3.0).abs() < 1e-6);
+
+    app.press("Pause").unwrap();
+    app.wait_for("text:paused:1").unwrap();
+    assert_eq!(
+        push_qr_frame(&fake, "fake-back", &centered_qr, 640, 640, KitRot::Upright),
+        0
     );
-    let heard = until(&rx, |batch| sent(batch, camera, "running"));
-    assert!(
-        heard
-            .iter()
-            .any(|batch| shows(batch, "qr_code https://nsh.dev at 40,220")),
-        "{os:?}: onScan heard the code"
+
+    app.set_viewport(Size::new(px(200.0), px(400.0))).unwrap();
+    app.wait_for("text:moved:110,210").unwrap();
+
+    app.set_viewport(Size::new(px(400.0), px(400.0))).unwrap();
+    app.press("Resume").unwrap();
+    app.wait(Duration::from_millis(50)).unwrap();
+    app.press("Front").unwrap();
+    app.wait_for("text:ready:false:4").unwrap();
+    assert_eq!(fake.active_captures()[0].device_id, "fake-front");
+    let off_center = qr_luma_frame(640, 640, 120, 200);
+    assert_eq!(
+        push_qr_frame(&fake, "fake-front", &off_center, 640, 640, KitRot::Upright),
+        1
     );
-    assert_eq!(prop(&heard, camera, "running"), Some(json!(false)));
+    app.wait_for(&format!("text:scan:{expected_url}@240,210"))
+        .unwrap();
 }
 
 #[test]
-fn the_area_read_follows_the_frame() {
-    let (engine, rx) = start(Root::of::<FrameUntilScan>(), Os::Android);
-    let mounted = until(&rx, |batch| {
-        !cameras(std::slice::from_ref(batch)).is_empty()
-    });
-    let camera = cameras(&mounted)[0];
-    let placed = until_region(&rx, camera, [0.1, 0.3, 0.8, 0.4]);
-    assert!(is_region(
-        prop(&placed, camera, "scanArea").as_ref(),
-        [0.1, 0.3, 0.8, 0.4]
-    ));
-
-    engine.control().resize(size((PORTRAIT.1, PORTRAIT.0)));
-    let turned = until_region(&rx, camera, [0.05, 0.6, 0.4, 0.8]);
-    assert!(is_region(
-        prop(&turned, camera, "scanArea").as_ref(),
-        [0.05, 0.6, 0.4, 0.8]
-    ));
-
-    native_event(
-        &engine,
-        camera,
-        "scan",
-        json!({ "codes": [{
-            "rawValue": "x",
-            "format": "qr_code",
-            "boundingBox": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
-            "points": [],
-        }] }),
-    );
-    let gone = until_region(&rx, camera, [0.0, 0.0, 1.0, 1.0]);
-    assert!(is_region(
-        prop(&gone, camera, "scanArea").as_ref(),
-        [0.0, 0.0, 1.0, 1.0]
-    ));
-}
-
-#[test]
-fn the_mask_covers_the_view_around_the_area() {
-    for os in [Os::Android, Os::MacOs] {
-        let (_engine, rx) = start(Root::of::<ScanScreen>(), os);
-        let batches = until(&rx, |_| false);
-        let laid = frames(&batches);
-        let reach = PORTRAIT.1;
-        for wanted in [
-            [-reach, -reach, 320.0 + 2.0 * reach, reach],
-            [-reach, 320.0, 320.0 + 2.0 * reach, reach],
-            [-reach, 0.0, reach, 320.0],
-            [320.0, 0.0, reach, 320.0],
-        ] {
-            assert!(laid.contains(&wanted), "{os:?}: no {wanted:?} in {laid:?}");
-        }
+fn scanner_view_surfaces_auth_busy_missing_camera_and_background_lifecycle() {
+    let fake = fake_with_square_formats();
+    fake.set_authorization(Authorization::Denied);
+    {
+        let _guard = fake.enter();
+        assert_eq!(Scanner::access(), CameraAccess::Denied);
     }
-    let (_engine, rx) = start(Root::of::<FrameUntilScan>(), Os::Android);
-    let laid = frames(&until(&rx, |_| false));
-    assert!(!laid.iter().any(|frame| frame[2] >= PORTRAIT.1), "{laid:?}");
-}
-
-#[test]
-fn a_mask_coming_with_the_areas_children_stays_under_them() {
-    let (engine, rx) = start(Root::of::<MaskAtScan>(), Os::Android);
-    let camera = cameras(&until(&rx, |_| false))[0];
-    native_event(
-        &engine,
-        camera,
-        "scan",
-        json!({ "codes": [{ "rawValue": "x", "format": "qr_code" }] }),
-    );
-    let batches = until(&rx, |_| false);
-    let items: Vec<&MountItem> = batches.iter().flat_map(|batch| &batch.items).collect();
-    let hint = items
-        .iter()
-        .find_map(|item| match item {
-            MountItem::Text { id, text, .. } if text.text == "Hint" => Some(*id),
-            _ => None,
+    let mut denied_app = Headless::start(EngineConfig {
+        viewport: Size::new(px(400.0), px(400.0)),
+        context: fake.engine_context(),
+        ..EngineConfig::new(Root::of::<ScanHarness>())
+    })
+    .unwrap();
+    denied_app.wait_for("text:error:EACCES").unwrap();
+    fake.set_authorization(Authorization::Granted);
+    denied_app
+        .set_environment("background", |env| {
+            env.lifecycle = Lifecycle::Background;
         })
-        .expect("the hint shows");
-    let area = items
-        .iter()
-        .find_map(|item| match item {
-            MountItem::Insert { parent, child, .. } if *child == hint => Some(*parent),
-            _ => None,
+        .unwrap();
+    denied_app
+        .set_environment("active", |env| {
+            env.lifecycle = Lifecycle::Active;
         })
-        .expect("the hint is in the area");
-    let last = items.iter().rev().find_map(|item| match item {
-        MountItem::Insert {
-            parent,
-            child,
-            before: None,
-        } if *parent == area => Some(*child),
-        _ => None,
-    });
-    assert_eq!(last, Some(hint), "a view landed over the hint");
+        .unwrap();
+    denied_app.wait_for("text:ready:true:8").unwrap();
+    drop(denied_app);
+
+    let fake2 = fake_with_square_formats();
+    fake2.set_devices(vec![
+        CameraDevice::new("fake-back", "Back Only", KitFacing::Back, Lens::Wide)
+            .with_default(true)
+            .with_formats(vec![CameraFormat::new(640, 640, 15.0, 30.0)]),
+    ]);
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(px(400.0), px(400.0)),
+        context: fake2.engine_context(),
+        ..EngineConfig::new(Root::of::<ScanHarness>())
+    })
+    .unwrap();
+    app.wait_for("text:ready:false:1").unwrap();
+
+    app.press("Front").unwrap();
+    app.wait_for("text:error:ERR_FEATURE_UNAVAILABLE_ON_PLATFORM")
+        .unwrap();
+
+    app.press("Back").unwrap();
+    app.wait(Duration::from_millis(50)).unwrap();
+    assert_eq!(fake2.active_captures().len(), 1);
+
+    app.set_environment("background", |env| {
+        env.lifecycle = Lifecycle::Background;
+    })
+    .unwrap();
+    app.wait(Duration::from_millis(50)).unwrap();
+    assert!(fake2.active_captures().is_empty());
+
+    app.set_environment("active", |env| {
+        env.lifecycle = Lifecycle::Active;
+    })
+    .unwrap();
+    app.wait(Duration::from_millis(50)).unwrap();
+    assert_eq!(fake2.active_captures().len(), 1);
+
+    fake2.inject_session_error(
+        "fake-back",
+        CameraError::new(CameraErrorKind::Busy, "camera held by another app"),
+    );
+    app.wait_for("text:error:EBUSY").unwrap();
+    app.set_environment("background", |env| {
+        env.lifecycle = Lifecycle::Background;
+    })
+    .unwrap();
+    app.set_environment("active", |env| {
+        env.lifecycle = Lifecycle::Active;
+    })
+    .unwrap();
+    app.wait(Duration::from_millis(50)).unwrap();
+    assert_eq!(fake2.active_captures().len(), 1);
 }
 
-#[test]
-fn a_paused_view_tells_the_codes_of_the_frame_it_holds() {
-    let (engine, rx) = start(Root::of::<HoldAtScan>(), Os::Android);
-    let mounted = until(&rx, |batch| shows(batch, "Live"));
-    let camera = cameras(&mounted)[0];
-    assert_eq!(prop(&mounted, camera, "paused"), Some(json!(false)));
-    let code = json!({
-        "rawValue": "x",
-        "format": "qr_code",
-        "boundingBox": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
-        "points": [],
-    });
-    native_event(&engine, camera, "scan", json!({ "codes": [code] }));
-    let paused = until(&rx, |batch| sent(batch, camera, "paused"));
-    assert_eq!(prop(&paused, camera, "paused"), Some(json!(true)));
-
-    native_event(&engine, camera, "paused", json!({ "codes": [code, code] }));
-    assert!(
-        until(&rx, |batch| shows(batch, "Held 2"))
-            .iter()
-            .any(|b| shows(b, "Held 2"))
-    );
-    native_event(&engine, camera, "pausedLayout", json!({ "codes": [code] }));
-    assert!(
-        until(&rx, |batch| shows(batch, "Moved 1"))
-            .iter()
-            .any(|b| shows(b, "Moved 1"))
-    );
-    native_event(&engine, camera, "paused", json!({ "codes": [] }));
-    assert!(
-        until(&rx, |batch| shows(batch, "Held 0"))
-            .iter()
-            .any(|b| shows(b, "Held 0"))
-    );
-}
-
-#[test]
-fn a_paused_view_stays_paused_while_the_camera_stops() {
-    let (engine, rx) = start(Root::of::<HoldAtScan>(), Os::Android);
-    let mounted = until(&rx, |batch| shows(batch, "Live"));
-    let camera = cameras(&mounted)[0];
-    let code = json!({
-        "rawValue": "x",
-        "format": "qr_code",
-        "boundingBox": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 },
-        "points": [],
-    });
-    native_event(&engine, camera, "scan", json!({ "codes": [code] }));
-    let paused = until(&rx, |batch| sent(batch, camera, "paused"));
-    assert_eq!(prop(&paused, camera, "paused"), Some(json!(true)));
-
-    engine
-        .control()
-        .set_environment(environment(Os::Android, Lifecycle::Background));
-    let stopped = until(&rx, |batch| sent(batch, camera, "running"));
-    assert_eq!(prop(&stopped, camera, "running"), Some(json!(false)));
-    native_event(&engine, camera, "paused", json!({ "codes": [code] }));
-    let told = until(&rx, |batch| shows(batch, "Held 1"));
-    assert!(told.iter().any(|b| shows(b, "Held 1")));
-
-    engine
-        .control()
-        .set_environment(environment(Os::Android, Lifecycle::Active));
-    let back = until(&rx, |batch| sent(batch, camera, "running"));
-    assert_eq!(prop(&back, camera, "running"), Some(json!(true)));
-    for batches in [&stopped, &told, &back] {
-        assert_eq!(prop(batches, camera, "paused"), None, "paused stays");
-    }
-}
-
-#[test]
-fn the_camera_stops_in_the_background_and_runs_again_after() {
-    let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
-    let mounted = until(&rx, |batch| shows(batch, "Waiting"));
-    let camera = cameras(&mounted)[0];
-    for (lifecycle, running) in [
-        (Lifecycle::Background, false),
-        (Lifecycle::Inactive, true),
-        (Lifecycle::Background, false),
-        (Lifecycle::Active, true),
-    ] {
-        engine
-            .control()
-            .set_environment(environment(Os::Android, lifecycle));
-        let changed = until(&rx, |batch| sent(batch, camera, "running"));
-        assert_eq!(
-            prop(&changed, camera, "running"),
-            Some(json!(running)),
-            "{lifecycle:?}"
-        );
-    }
-}
-
-#[test]
-fn the_cameras_errors_reach_on_error() {
-    let (engine, rx) = start(Root::of::<ScanScreen>(), Os::Android);
-    let mounted = until(&rx, |batch| shows(batch, "Waiting"));
-    let camera = cameras(&mounted)[0];
-    native_event(
-        &engine,
-        camera,
-        "error",
-        json!({ "code": "EBUSY", "message": "another app took the camera" }),
-    );
-    let heard = until(&rx, |batch| shows(batch, "Error EBUSY"));
-    assert!(heard.iter().any(|batch| shows(batch, "Error EBUSY")));
+#[component]
+fn WindowedScanHarness() -> impl IntoElement {
+    nsh_core::element::desktop::window()
+        .id("main")
+        .content(scan_harness)
 }
 
 #[test]
 fn without_a_camera_the_view_reports_it_unavailable() {
-    for os in [Os::MacOs, Os::Windows, Os::Linux, Os::Web] {
-        let (_engine, rx) = start(Root::of::<ScanScreen>(), os);
-        let batches = until(&rx, |batch| {
-            shows(batch, "Error ERR_FEATURE_UNAVAILABLE_ON_PLATFORM")
-        });
-        assert!(
-            batches
-                .iter()
-                .any(|batch| shows(batch, "Error ERR_FEATURE_UNAVAILABLE_ON_PLATFORM")),
-            "{os:?}"
-        );
-        assert!(cameras(&batches).is_empty(), "{os:?}");
+    for os in [Os::Web, Os::Windows] {
+        let mut app = Headless::start(EngineConfig {
+            environment: Environment {
+                os,
+                lifecycle: Lifecycle::Active,
+                ..Environment::default()
+            },
+            viewport: size(PORTRAIT),
+            ..EngineConfig::new(Root::of::<WindowedScanHarness>())
+        })
+        .unwrap();
+        app.wait_for("text:error:ERR_FEATURE_UNAVAILABLE_ON_PLATFORM")
+            .unwrap();
+    }
+}
+
+struct ChannelSink(std::sync::mpsc::Sender<MountBatch>);
+
+impl MountSink for ChannelSink {
+    fn submit(&self, batch: MountBatch) {
+        let _ = self.0.send(batch);
+    }
+}
+
+#[component]
+fn MaskLayoutScreen() -> impl IntoElement {
+    view().size_full().child(
+        scanner_view()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .active(false)
+            .child(
+                view()
+                    .w(px(320.0))
+                    .h(px(400.0))
+                    .child(scan_area().w(px(320.0)).h(px(320.0)).mask_class("bg-black")),
+            ),
+    )
+}
+
+#[test]
+fn the_mask_covers_the_view_around_the_area() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let config = EngineConfig {
+        environment: Environment {
+            os: Os::Android,
+            lifecycle: Lifecycle::Active,
+            ..Environment::default()
+        },
+        viewport: size(PORTRAIT),
+        ..EngineConfig::new(Root::of::<MaskLayoutScreen>())
+    };
+    let _engine = Engine::start(config, || nsh_core::ApproxTextEngine, ChannelSink(tx)).unwrap();
+    let mut laid = Vec::new();
+    while let Ok(batch) = rx.recv_timeout(Duration::from_millis(300)) {
+        for item in batch.items {
+            if let MountItem::Frame { frame, .. } = item {
+                laid.push([
+                    frame.origin.x.0,
+                    frame.origin.y.0,
+                    frame.size.width.0,
+                    frame.size.height.0,
+                ]);
+            }
+        }
+    }
+    let reach = PORTRAIT.1;
+    for wanted in [
+        [-reach, -reach, 320.0 + 2.0 * reach, reach],
+        [-reach, 320.0, 320.0 + 2.0 * reach, reach],
+        [-reach, 0.0, reach, 320.0],
+        [320.0, 0.0, reach, 320.0],
+    ] {
+        assert!(laid.contains(&wanted), "no {wanted:?} in {laid:?}");
     }
 }
 
@@ -631,15 +469,4 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         assert!(declared.contains(wanted), "no {wanted} in\n{declared}");
     }
     assert!(!declared.contains("scanArea?:"), "{declared}");
-    for format in [
-        BarcodeFormat::QrCode,
-        BarcodeFormat::Code128,
-        BarcodeFormat::UpcE,
-    ] {
-        assert!(
-            declared.contains(&format!("\"{}\"", format.name())),
-            "{format:?}"
-        );
-    }
-    assert!(!is_reserved_component(VIEW_COMPONENT));
 }

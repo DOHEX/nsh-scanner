@@ -1,13 +1,30 @@
+use std::{
+    collections::VecDeque,
+    future::poll_fn,
+    sync::{Arc, Mutex},
+    task::{Poll, Waker},
+};
+
+use nsh_camera_kit::{
+    Authorization, Camera, CameraDevice, CameraError, CameraFacing as KitFacing, CameraSession,
+    CameraSessionConfig, CameraSessionEvent, CameraSessionState, CameraViewFit, CameraViewMirror,
+    Lens, Resolution, TorchMode, ViewPoint, ViewfinderGeometry, camera_view,
+};
 use nsh_core::{
-    JsonValue, Measurement,
-    element::{ElementRef, NativeEvent, Style, codes, native},
-    platform::{Lifecycle, Os},
+    Measurement, PressEvent,
+    element::{ElementRef, Style, codes},
+    platform::Lifecycle,
     prelude::*,
 };
 
 use crate::{
-    decode::DetectedBarcode, facing::CameraFacing, fake, format::BarcodeFormat, geometry::Region,
-    wire,
+    decode::DetectedBarcode,
+    facing::CameraFacing,
+    fake,
+    format::BarcodeFormat,
+    geometry::Region,
+    image::Rotation,
+    pipeline::{Config, Pipeline, Report},
 };
 
 /// The code of [`ScannerViewEvent::Error`] when the user does not let the
@@ -34,8 +51,6 @@ pub const UNAVAILABLE: &str = codes::UNAVAILABLE;
 /// metadata, so an app built by `nsh` does not see it.
 pub const UNDECLARED: &str = "ERR_PERMISSION_UNDECLARED";
 
-pub(crate) const VIEW_COMPONENT: &str = "nsh-scanner/view";
-
 /// The props of [`ScannerView`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct ScannerViewProps {
@@ -48,20 +63,10 @@ pub struct ScannerViewProps {
     /// false): while the app shows what was read, or asks which of the
     /// codes the user means. It holds the newest frame codes were read in,
     /// if they were read in the last half second (the frame the app most
-    /// likely paused for), else the newest frame, shown as the scanner
-    /// read it: a little softer than the live preview. `onPaused` then
+    /// likely paused for), else the newest frame. `onPaused` then
     /// tells the codes in it. The camera stays open, so it goes on at
     /// once; then every code in view is reported again, the ones the app
     /// paused for too.
-    ///
-    /// `paused` is what the view shows, `active` whether the camera runs:
-    /// the app sets them apart, in either order. A pause while the camera
-    /// is stopped (not `active`, or the app in the background) holds the
-    /// camera's last frame; only before the camera's first frame is there
-    /// none to hold. While paused, the camera stops and runs again as
-    /// `active` and the app's background say, under the frame held: it
-    /// shows until the pause ends, and `onPaused` is told once all the
-    /// same. Going on while the camera is stopped takes the frame away.
     #[prop(default = false)]
     pub paused: Prop<bool>,
     /// The formats read (default `["qr_code"]`). Each one costs time on
@@ -88,9 +93,8 @@ pub struct ScannerViewProps {
     /// `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` until it changes back.
     #[prop(default = CameraFacing::Back)]
     pub facing: Prop<CameraFacing>,
-    /// Whether a tap on the camera focuses where it lands (default true),
-    /// for a few seconds, then the camera focuses on its own again. Taps
-    /// on the app's views over the camera stay theirs; a paused view
+    /// Whether a tap on the camera focuses where it lands (default true).
+    /// Taps on the app's views over the camera stay theirs; a paused view
     /// focuses nothing.
     #[prop(default = true)]
     pub tap_to_focus: Prop<bool>,
@@ -204,9 +208,7 @@ pub enum ScannerViewEvent {
     /// The view holds a frame (`paused`): all the codes in it, none
     /// perhaps, placed where the held frame shows them; none when the view
     /// had no frame to hold. Told once for each pause, whether the camera
-    /// stops or runs meanwhile. The frame may be a little later than the
-    /// one `onScan` told of, the codes moved since: draw over the held
-    /// frame from these, and from `onPausedLayout`'s once it tells.
+    /// stops or runs meanwhile.
     #[non_exhaustive]
     Paused {
         /// The codes, each with its text, format and place in the view.
@@ -225,22 +227,121 @@ pub enum ScannerViewEvent {
     /// turns true again, or the app comes back from the background.
     #[non_exhaustive]
     Error {
-        /// [`DENIED`] (`"EACCES"`: the user does not let the app use the
-        /// camera; only the system's settings change that), [`BUSY`]
-        /// (`"EBUSY"`: another app has the camera), [`FAILED`] (`"EIO"`:
-        /// the camera failed) or [`UNAVAILABLE`]
-        /// (`"ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"`: no camera to scan with
-        /// here, or none facing the way `facing` asks), or [`UNDECLARED`]
-        /// (`"ERR_PERMISSION_UNDECLARED"`: the app does not declare the
-        /// camera's permission). Later releases may add codes.
+        /// [`DENIED`] (`"EACCES"`), [`BUSY`] (`"EBUSY"`), [`FAILED`]
+        /// (`"EIO"`), [`UNAVAILABLE`] (`"ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"`),
+        /// or [`UNDECLARED`] (`"ERR_PERMISSION_UNDECLARED"`).
         code: String,
         /// What went wrong, in words.
         message: String,
     },
 }
 
-pub(crate) fn scans_here() -> bool {
-    matches!(os(), Os::Android | Os::Ios)
+#[derive(Default)]
+struct ReportQueue {
+    events: VecDeque<ScannerViewEvent>,
+    closed: bool,
+    waker: Option<Waker>,
+}
+
+impl ReportQueue {
+    fn push(queue: &Mutex<Self>, event: ScannerViewEvent) {
+        let waker = {
+            let mut inner = queue.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.closed {
+                return;
+            }
+            inner.events.push_back(event);
+            inner.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    fn close(queue: &Mutex<Self>) {
+        let waker = {
+            let mut inner = queue.lock().unwrap_or_else(|e| e.into_inner());
+            inner.closed = true;
+            inner.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    async fn next(queue: &Mutex<Self>) -> Option<ScannerViewEvent> {
+        poll_fn(|cx| {
+            let mut inner = queue.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(event) = inner.events.pop_front() {
+                return Poll::Ready(Some(event));
+            }
+            if inner.closed {
+                return Poll::Ready(None);
+            }
+            inner.waker = Some(cx.waker().clone());
+            Poll::Pending
+        })
+        .await
+    }
+}
+
+#[derive(Default)]
+struct FrameContext {
+    view_size: (f32, f32),
+    mirrored: bool,
+    geometry: Option<ViewfinderGeometry>,
+}
+
+#[derive(Clone, Copy)]
+struct ReadyCapabilities {
+    torch: bool,
+    max_zoom: f32,
+}
+
+#[derive(Default)]
+struct ScannerState {
+    generation: u64,
+    ready_pending: Option<ReadyCapabilities>,
+    paused: bool,
+    failed: bool,
+    was_background: bool,
+}
+
+fn pick_device(devices: &[CameraDevice], facing: CameraFacing) -> Option<&CameraDevice> {
+    let wanted = match facing {
+        CameraFacing::Back => KitFacing::Back,
+        CameraFacing::Front => KitFacing::Front,
+    };
+    let mut matching: Vec<&CameraDevice> = devices
+        .iter()
+        .filter(|device| device.facing == wanted)
+        .collect();
+    if matching.is_empty() && facing == CameraFacing::Back {
+        matching = devices
+            .iter()
+            .filter(|device| matches!(device.facing, KitFacing::External | KitFacing::Unknown))
+            .collect();
+    }
+    matching
+        .iter()
+        .copied()
+        .find(|device| device.is_default && device.lens == Lens::MultiCam)
+        .or_else(|| matching.iter().copied().find(|device| device.is_default))
+        .or_else(|| matching.first().copied())
+}
+
+fn map_error(error: &CameraError) -> ScannerViewEvent {
+    let code = match error.code() {
+        nsh_camera_kit::EACCES => DENIED,
+        nsh_camera_kit::EBUSY => BUSY,
+        nsh_camera_kit::ERR_PERMISSION_UNDECLARED => UNDECLARED,
+        nsh_camera_kit::ERR_FEATURE_UNAVAILABLE_ON_PLATFORM => UNAVAILABLE,
+        _ => FAILED,
+    };
+    ScannerViewEvent::Error {
+        code: code.to_owned(),
+        message: error.message().to_owned(),
+    }
 }
 
 /// The camera's live view, filling the element as a photo app's
@@ -250,28 +351,6 @@ pub(crate) fn scans_here() -> bool {
 /// [`ScanArea`] among its children covers. It draws nothing over the
 /// camera itself: the scan frame, its mask and the highlights are the
 /// app's, placed in the view's points as codes are.
-///
-/// It reports a code once while it stays in view, and again once it was
-/// out of view for a moment, the camera started again or a pause ended.
-/// These are its limits for now, not promises: later releases may read
-/// more.
-///
-/// - Each frame reads at most one linear code (EAN, UPC, Code 128 and the
-///   like) and four 2D codes (QR, Aztec, Data Matrix, PDF417).
-/// - A code of the same format and bytes in view twice is reported once.
-/// - A code is new again after a second out of view.
-/// - A linear code comes into view once two frames in a row read it, a
-///   2D code at once: stripes that are no code now and then read as a
-///   short linear one for a frame.
-/// - Frames are analyzed at up to 1280 pixels on their longer side.
-///
-/// The camera runs while `active` and the app is in the foreground; the
-/// system asks the user for it the first time. Where there is no camera to
-/// scan with (the desktops, the web, the iOS simulator) the camera's place is
-/// empty and the view reports `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` when
-/// active; the children show all the same. Headless runs (`nsh test`)
-/// scan with a fake camera the test shows codes to
-/// (`"nsh-scanner/camera"`, the README's "Testing").
 #[component]
 pub fn ScannerView(props: ScannerViewProps, cx: Scope<ScannerViewEvent>) -> impl IntoElement {
     let surface = Surface::new();
@@ -291,7 +370,14 @@ fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surfac
     if let Some(fake) = fake::installed() {
         return fake::view_camera(fake, props, cx, surface.region, surface.size);
     }
-    let region = surface.region;
+    kit_camera(props, cx, surface)
+}
+
+fn kit_camera(
+    props: &ScannerViewProps,
+    cx: Scope<ScannerViewEvent>,
+    surface: Surface,
+) -> AnyElement {
     let ScannerViewProps {
         active,
         paused,
@@ -303,62 +389,422 @@ fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surfac
         accessibility_label,
         ..
     } = *props;
-    if !scans_here() {
-        effect(move || {
-            if active.get() {
-                spawn(async move {
-                    cx.emit(ScannerViewEvent::Error {
-                        code: UNAVAILABLE.into(),
-                        message: "there is no camera to scan with here".into(),
-                    });
+
+    let session = CameraSession::new(
+        CameraSessionConfig::new()
+            .with_target_resolution(Resolution::new(1280, 720))
+            .with_pause_in_background(true),
+    );
+    let queue = Arc::new(Mutex::new(ReportQueue::default()));
+    let frame_ctx = Arc::new(Mutex::new(FrameContext::default()));
+    let state = stored(ScannerState::default());
+    let retry = signal(0u64);
+
+    let report_queue = queue.clone();
+    let pipeline = match Pipeline::start(move |report| match report {
+        Report::Scan(codes) => ReportQueue::push(&report_queue, ScannerViewEvent::Scan { codes }),
+        Report::Held(codes) => ReportQueue::push(&report_queue, ScannerViewEvent::Paused { codes }),
+        Report::HeldLayout(codes) => {
+            ReportQueue::push(&report_queue, ScannerViewEvent::PausedLayout { codes })
+        }
+    }) {
+        Ok(pipeline) => Arc::new(pipeline),
+        Err(error) => {
+            spawn(async move {
+                cx.emit(ScannerViewEvent::Error {
+                    code: FAILED.into(),
+                    message: format!("the scanner's decoding thread did not start: {error}"),
                 });
+            });
+            return view()
+                .absolute()
+                .inset_0()
+                .optional_label(move || accessibility_label.get())
+                .into_element();
+        }
+    };
+
+    let feeder = pipeline.feeder();
+    let frame_feeder = feeder.clone();
+    let frame_ctx_cb = frame_ctx.clone();
+    let frame_subscription = session.on_frame(move |frame| {
+        let (view_size, mirrored) = {
+            let guard = frame_ctx_cb.lock().unwrap_or_else(|e| e.into_inner());
+            (guard.view_size, guard.mirrored)
+        };
+        frame_feeder.offer_camera_frame(frame, view_size, mirrored);
+    });
+
+    let event_sub = session.on_event(move |event| {
+        if let CameraSessionEvent::Error(error) = event {
+            state.with(|s| s.failed = true);
+            cx.emit(ScannerViewEvent::Error {
+                code: error.code,
+                message: error.message,
+            });
+        }
+    });
+
+    effect(move || {
+        let current = lifecycle();
+        match current {
+            Lifecycle::Background => {
+                state.with(|s| s.was_background = true);
             }
-        });
-        return view()
-            .absolute()
-            .inset_0()
-            .optional_label(move || accessibility_label.get())
-            .into_element();
-    }
-    native(VIEW_COMPONENT)
-        .absolute()
-        .inset_0()
-        .prop("running", move || {
-            JsonValue::Bool(active.get() && lifecycle() != Lifecycle::Background)
-        })
-        .prop("paused", move || JsonValue::Bool(paused.get()))
-        .prop("formats", move || wire::formats_json(&formats.get()))
-        .prop("scanArea", move || wire::region_json(region.get()))
-        .prop("torch", move || JsonValue::Bool(torch.get()))
-        .prop("zoom", move || wire::zoom_json(zoom.get()))
-        .prop("facing", move || wire::facing_json(facing.get()))
-        .prop("tapToFocus", move || JsonValue::Bool(tap_to_focus.get()))
-        .accessible(true)
-        .optional_label(move || accessibility_label.get())
-        .on_native_event(move |event: &NativeEvent| match &*event.name {
-            "scan" => {
-                let codes = wire::codes_of(&event.data);
-                if !codes.is_empty() {
-                    cx.emit(ScannerViewEvent::Scan { codes });
+            Lifecycle::Active => {
+                let should_retry = state.with(|s| {
+                    if s.was_background {
+                        s.was_background = false;
+                        s.failed
+                    } else {
+                        false
+                    }
+                });
+                if should_retry {
+                    retry.update(|n| *n = n.wrapping_add(1));
                 }
             }
-            "paused" => cx.emit(ScannerViewEvent::Paused {
-                codes: wire::codes_of(&event.data),
-            }),
-            "pausedLayout" => cx.emit(ScannerViewEvent::PausedLayout {
-                codes: wire::codes_of(&event.data),
-            }),
-            "ready" => {
-                let (torch, max_zoom) = wire::ready_of(&event.data);
-                cx.emit(ScannerViewEvent::Ready { torch, max_zoom });
+            Lifecycle::Inactive => {}
+        }
+    });
+
+    let drain_queue = queue.clone();
+    spawn(async move {
+        while let Some(event) = ReportQueue::next(&drain_queue).await {
+            cx.emit(event);
+        }
+    });
+
+    {
+        let session = session.clone();
+        let queue = queue.clone();
+        let pipeline = pipeline.clone();
+        cleanup(move || {
+            drop(frame_subscription);
+            drop(event_sub);
+            ReportQueue::close(&queue);
+            drop(pipeline);
+            spawn(async move {
+                let _ = session.close().await;
+            });
+        });
+    }
+
+    {
+        let frame_ctx = frame_ctx.clone();
+        effect(move || {
+            let size = surface.size.get();
+            frame_ctx
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .view_size = size;
+        });
+    }
+
+    {
+        let pipeline = pipeline.clone();
+        effect(move || {
+            pipeline.configure(Config {
+                formats: formats.get(),
+                scan_area: surface.region.get(),
+            });
+        });
+    }
+
+    {
+        let session = session.clone();
+        let pipeline = pipeline.clone();
+        let frame_ctx = frame_ctx.clone();
+        effect(move || {
+            let want_active = active.get();
+            let want_facing = facing.get();
+            let _ = retry.get();
+            let generation = state.with(|s| {
+                s.generation = s.generation.wrapping_add(1);
+                s.generation
+            });
+            let session = session.clone();
+            let pipeline = pipeline.clone();
+            let frame_ctx = frame_ctx.clone();
+            spawn(async move {
+                if !want_active {
+                    state.with(|s| s.failed = false);
+                    pipeline.reset();
+                    let _ = session.stop().await;
+                    return;
+                }
+                if !Camera::available().await {
+                    if state.with(|s| s.generation == generation) {
+                        state.with(|s| s.failed = true);
+                        cx.emit(ScannerViewEvent::Error {
+                            code: UNAVAILABLE.into(),
+                            message: "there is no camera to scan with here".into(),
+                        });
+                    }
+                    return;
+                }
+                let mut auth = Camera::authorization().await;
+                if auth == Authorization::NotDetermined {
+                    auth = Camera::request_authorization().await;
+                }
+                if !state.with(|s| s.generation == generation) {
+                    return;
+                }
+                match auth {
+                    Authorization::Granted => {}
+                    Authorization::Undeclared => {
+                        state.with(|s| s.failed = true);
+                        cx.emit(ScannerViewEvent::Error {
+                            code: UNDECLARED.into(),
+                            message: "the app does not declare the camera's permission".into(),
+                        });
+                        return;
+                    }
+                    Authorization::Unavailable => {
+                        state.with(|s| s.failed = true);
+                        cx.emit(ScannerViewEvent::Error {
+                            code: UNAVAILABLE.into(),
+                            message: "there is no camera to scan with here".into(),
+                        });
+                        return;
+                    }
+                    _ => {
+                        state.with(|s| s.failed = true);
+                        cx.emit(ScannerViewEvent::Error {
+                            code: DENIED.into(),
+                            message: "the user does not let the app use the camera".into(),
+                        });
+                        return;
+                    }
+                }
+                let devices = Camera::devices().await;
+                if !state.with(|s| s.generation == generation) {
+                    return;
+                }
+                let Some(device) = pick_device(&devices, want_facing).cloned() else {
+                    state.with(|s| s.failed = true);
+                    let _ = session.stop().await;
+                    cx.emit(ScannerViewEvent::Error {
+                        code: UNAVAILABLE.into(),
+                        message: format!("this device has no {} camera", want_facing.name()),
+                    });
+                    return;
+                };
+                frame_ctx.lock().unwrap_or_else(|e| e.into_inner()).mirrored =
+                    CameraViewMirror::Auto.resolve(Some(device.facing));
+                let config = CameraSessionConfig::new()
+                    .with_device_id(device.id.clone())
+                    .with_target_resolution(Resolution::new(1280, 720))
+                    .with_pause_in_background(true);
+                pipeline.reset();
+                let outcome = match session.state() {
+                    CameraSessionState::Idle => match session.configure(config).await {
+                        Ok(()) => session.start().await,
+                        Err(err) => Err(err),
+                    },
+                    CameraSessionState::Running | CameraSessionState::Paused => {
+                        session.configure(config).await
+                    }
+                    CameraSessionState::Interrupted | CameraSessionState::Starting => {
+                        let _ = session.stop().await;
+                        match session.configure(config).await {
+                            Ok(()) => session.start().await,
+                            Err(err) => Err(err),
+                        }
+                    }
+                    CameraSessionState::Closed => return,
+                    _ => {
+                        let _ = session.stop().await;
+                        match session.configure(config).await {
+                            Ok(()) => session.start().await,
+                            Err(err) => Err(err),
+                        }
+                    }
+                };
+                if !state.with(|s| s.generation == generation) {
+                    return;
+                }
+                if let Err(error) = outcome {
+                    state.with(|s| s.failed = true);
+                    cx.emit(map_error(&error));
+                    return;
+                }
+                state.with(|s| s.failed = false);
+                let want_paused = paused.get_untracked();
+                if want_paused && session.state() == CameraSessionState::Running {
+                    let _ = session.pause().await;
+                }
+                apply_controls(
+                    &session,
+                    &device,
+                    torch.get_untracked(),
+                    zoom.get_untracked(),
+                )
+                .await;
+                if !state.with(|s| s.generation == generation) {
+                    return;
+                }
+                let caps = ReadyCapabilities {
+                    torch: device.has_torch,
+                    max_zoom: device.max_zoom.max(1.0) as f32,
+                };
+                let emit_now = state.with(|s| {
+                    if s.paused {
+                        s.ready_pending = Some(caps);
+                        false
+                    } else {
+                        s.ready_pending = None;
+                        true
+                    }
+                });
+                if emit_now {
+                    cx.emit(ScannerViewEvent::Ready {
+                        torch: caps.torch,
+                        max_zoom: caps.max_zoom,
+                    });
+                }
+            });
+        });
+    }
+
+    {
+        let session = session.clone();
+        let pipeline = pipeline.clone();
+        effect(move || {
+            let want_paused = paused.get();
+            let changed = state.with(|s| {
+                if s.paused == want_paused {
+                    false
+                } else {
+                    s.paused = want_paused;
+                    true
+                }
+            });
+            if !changed {
+                return;
             }
-            "error" => cx.emit(ScannerViewEvent::Error {
-                code: wire::text(&event.data, "code"),
-                message: wire::text(&event.data, "message"),
-            }),
-            _ => {}
+            pipeline.pause(want_paused);
+            let session = session.clone();
+            spawn(async move {
+                if want_paused {
+                    if session.state() == CameraSessionState::Running {
+                        let _ = session.pause().await;
+                    }
+                } else {
+                    if session.state() == CameraSessionState::Paused {
+                        let _ = session.resume().await;
+                    }
+                    let pending = state.with(|s| s.ready_pending.take());
+                    if let Some(caps) = pending {
+                        cx.emit(ScannerViewEvent::Ready {
+                            torch: caps.torch,
+                            max_zoom: caps.max_zoom,
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    {
+        let session = session.clone();
+        effect(move || {
+            let want_torch = torch.get();
+            let want_zoom = zoom.get();
+            let session = session.clone();
+            spawn(async move {
+                if let Some(device) = session.device() {
+                    apply_controls(&session, &device, want_torch, want_zoom).await;
+                }
+            });
+        });
+    }
+
+    let tap_session = session.clone();
+    let tap_ctx = frame_ctx.clone();
+    let geo_ctx = frame_ctx;
+    let geo_feeder = feeder;
+
+    camera_view()
+        .absolute()
+        .inset_0()
+        .session(session)
+        .fit(CameraViewFit::Cover)
+        .mirrored(CameraViewMirror::Auto)
+        .accessibility_label(move || accessibility_label.get())
+        .on_geometry_change(move |geometry: &ViewfinderGeometry| {
+            {
+                let mut guard = geo_ctx.lock().unwrap_or_else(|e| e.into_inner());
+                guard.geometry = Some(*geometry);
+                guard.view_size = (geometry.view_width as f32, geometry.view_height as f32);
+                guard.mirrored = geometry.mirrored;
+            }
+            geo_feeder.view_changed(
+                Rotation::from_kit(geometry.rotation),
+                (geometry.view_width as f32, geometry.view_height as f32),
+            );
         })
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .on_press(move |event: &PressEvent| {
+                    if !tap_to_focus.get_untracked() || paused.get_untracked() {
+                        return;
+                    }
+                    let geometry = tap_ctx.lock().unwrap_or_else(|e| e.into_inner()).geometry;
+                    let Some(geometry) = geometry else {
+                        return;
+                    };
+                    let point = ViewPoint::new(
+                        f64::from(event.position.x.0),
+                        f64::from(event.position.y.0),
+                    );
+                    let Some(normalized) = geometry.view_to_normalized_clamped(point) else {
+                        return;
+                    };
+                    let session = tap_session.clone();
+                    spawn(async move {
+                        if let Some(device) = session.device() {
+                            if device.supports_focus_point {
+                                let _ = session.focus_at(normalized.x, normalized.y).await;
+                            }
+                            if device.supports_exposure_point {
+                                let _ = session.expose_at(normalized.x, normalized.y).await;
+                            }
+                        }
+                    });
+                }),
+        )
         .into_element()
+}
+
+async fn apply_controls(
+    session: &CameraSession,
+    device: &CameraDevice,
+    want_torch: bool,
+    want_zoom: f32,
+) {
+    if !matches!(
+        session.state(),
+        CameraSessionState::Running | CameraSessionState::Paused
+    ) {
+        return;
+    }
+    let zoom = if want_zoom.is_finite() {
+        f64::from(want_zoom).max(1.0)
+    } else {
+        1.0
+    };
+    let _ = session.set_zoom(zoom).await;
+    if device.has_torch {
+        let mode = if want_torch {
+            TorchMode::On
+        } else {
+            TorchMode::Off
+        };
+        let _ = session.set_torch(mode).await;
+    }
 }
 
 /// The part of its [`ScannerView`] that is read: where it is laid out,
@@ -367,10 +813,6 @@ fn camera(props: &ScannerViewProps, cx: Scope<ScannerViewEvent>, surface: Surfac
 /// with `maskClass` it covers the view outside it, and its children are
 /// what the app draws in it. One per view; outside a `ScannerView` it is
 /// only a view.
-///
-/// It is measured whenever it or the scanner's view is laid out anew.
-/// Its transforms do not move what is read, and the mask is drawn where
-/// it is in the tree: over the views before it, under those after.
 #[component]
 pub fn ScanArea(props: ScanAreaProps) -> impl IntoElement {
     let surface = use_context::<Surface>();
@@ -444,14 +886,4 @@ fn mask(
         .app_class(class)
         .inline_style(style)
         .into_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_native_view_keeps_its_name() {
-        assert_eq!(VIEW_COMPONENT, "nsh-scanner/view");
-    }
 }

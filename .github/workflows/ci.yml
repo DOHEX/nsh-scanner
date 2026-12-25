@@ -4,23 +4,36 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 2 * * 1"
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
 
 jobs:
-  rust:
-    name: Rust
+  linux:
+    name: Linux
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+          persist-credentials: false
+      - name: Install GTK4 development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+        with:
+          install_args: rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       # Every combination of the format features (docs/adr/0010).
@@ -31,30 +44,61 @@ jobs:
             cargo clippy --all-targets --locked --no-default-features --features "$features" -- -D warnings
             echo "::endgroup::"
           done
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
       - run: cargo test --locked
       - run: cargo test --locked --all-features
       # Builds the crate from what `cargo publish` would upload.
       - run: cargo package --locked
 
   msrv:
-    name: Rust 1.97 (rust-version)
+    name: MSRV (Rust 1.97)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.97
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install GTK4 development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.97"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo check --all-targets --locked
+
+  wasm:
+    name: Web (wasm32)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+        with:
+          install_args: rust
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo clippy --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo clippy --target wasm32-unknown-unknown --locked --all-features -- -D warnings
 
   android:
     name: Android
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          targets: aarch64-linux-android
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+        with:
+          install_args: rust
+      - run: rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Clippy for Android
         run: |
           ndk="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -63,78 +107,93 @@ jobs:
           export AR_aarch64_linux_android="$ndk/llvm-ar"
           cargo clippy --target aarch64-linux-android --locked -- -D warnings
           cargo clippy --target aarch64-linux-android --locked --all-features -- -D warnings
-      # android/build.sh compiles against this platform, with this JDK.
-      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35"'
-      - uses: actions/setup-java@v6
-        with:
-          distribution: zulu
-          java-version-file: android/.java-version
-      - run: android/build.sh --check
 
-  ios:
-    name: iOS
+  apple:
+    name: Apple (macOS, iOS)
+    if: github.event_name != 'schedule'
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          targets: aarch64-apple-ios, aarch64-apple-ios-sim
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      # The camera's AVFoundation code compiles only for iOS; the device's
-      # and the simulator's builds both.
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+        with:
+          install_args: rust
+      - run: rustup target add aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo clippy --all-targets --target aarch64-apple-darwin --locked -- -D warnings
+      - run: cargo test --target aarch64-apple-darwin --locked
       - run: cargo clippy --target aarch64-apple-ios --locked --all-features -- -D warnings
       - run: cargo clippy --target aarch64-apple-ios-sim --locked --all-features -- -D warnings
 
-  android-camera:
-    name: Android camera (emulator)
-    runs-on: ubuntu-latest
+  windows:
+    name: Windows
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      # The emulator runs on KVM, which the runner's user cannot open by
-      # default.
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      # android/test/run.sh compiles against this platform, with the
-      # runner's JDK, and builds the stand-ins with its NDK.
-      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35"'
-      - uses: reactivecircus/android-emulator-runner@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          api-level: 34
-          arch: x86_64
-          target: google_apis
-          # The emulated back camera, which the camera's tests open.
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
-          disable-animations: true
-          script: android/test/run.sh
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+        with:
+          install_args: rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
 
   demo:
-    name: Demo app
+    name: Demo (scan-demo)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: examples/scan-demo
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        id: rust
-      - uses: Swatinem/rust-cache@v2
-      # The nsh CLI mise.toml names.
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install GTK4 development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      # Rust (rust-toolchain.toml) and the nsh CLI mise.toml names.
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-targets: false
       # nsh builds the crate, its type descriptions and the headless runner
       # in the app's own target directory, which rust-cache does not see:
       # without it `nsh test` builds for about 13 minutes. A new compiler
       # or nsh (mise.toml) starts it afresh; a changed lockfile starts from
       # the last.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: examples/scan-demo/target
-          key: demo-target-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
-          restore-keys: demo-target-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('mise.toml') }}-
+          path: |
+            examples/scan-demo/target
+            examples/scan-demo/.nsh
+            ~/.cache/nsh
+          key: demo-target-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
+          restore-keys: demo-target-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-
       - run: nsh check
-      - run: nsh build
+      - name: Build demo app with zero warnings
+        run: |
+          output="$(nsh build 2>&1)"
+          printf '%s\n' "$output"
+          if printf '%s\n' "$output" | grep -iE '(^|[[:space:]])(warn|warning):' >/dev/null; then
+            echo "::error::nsh build emitted warnings"
+            exit 1
+          fi
       - run: nsh test
+
+  deny:
+    name: Security & Licenses
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+        with:
+          arguments: --all-features --locked

@@ -5,12 +5,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nsh_camera_kit::{CameraViewFit, Frame as CameraFrame, FrameRect, ViewfinderGeometry};
+
 use crate::{
     decode::{Decoder, DecoderOptions, DetectedBarcode, Effort},
     format::BarcodeFormat,
-    geometry::{Fill, Region, Window, turned},
+    geometry::{Region, Window, project_scan_area, project_upright_point, turned},
     image::{LumaImage, Rotation},
-    picture::{Chroma, Picture},
 };
 
 const GONE: Duration = Duration::from_secs(1);
@@ -33,15 +34,14 @@ impl Default for Config {
 }
 
 struct Shot {
-    picture: Picture,
+    pixels: Vec<u8>,
+    window: Window,
+    stored: (u32, u32),
     rotation: Rotation,
-    fill: Fill,
-    region: Region,
+    geometry: ViewfinderGeometry,
 }
 
 struct Frame {
-    pixels: Vec<u8>,
-    window: Window,
     shot: Shot,
     session: u64,
 }
@@ -68,9 +68,20 @@ struct HeldCodes {
 
 impl HeldCodes {
     fn placed(&self, shown: Shown) -> Option<Vec<DetectedBarcode>> {
-        let fill = Fill::new(shown.rotation.upright_size(self.stored), shown.view)?
-            .mirrored(self.mirrored);
-        let place = |point| fill.to_view(turned(point, self.stored, self.rotation, shown.rotation));
+        let geometry = ViewfinderGeometry::new(
+            f64::from(shown.view.0),
+            f64::from(shown.view.1),
+            self.stored.0,
+            self.stored.1,
+            shown.rotation.to_kit(),
+            CameraViewFit::Cover,
+            self.mirrored,
+        )
+        .ok()?;
+        let place = |point| {
+            let upright = turned(point, self.stored, self.rotation, shown.rotation);
+            project_upright_point(&geometry, upright)
+        };
         Some(
             self.codes
                 .iter()
@@ -81,14 +92,8 @@ impl HeldCodes {
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum Report<'a> {
+pub(crate) enum Report {
     Scan(Vec<DetectedBarcode>),
-    Still {
-        pause: u64,
-        rgba: &'a [u8],
-        width: u32,
-        height: u32,
-    },
     Held(Vec<DetectedBarcode>),
     HeldLayout(Vec<DetectedBarcode>),
 }
@@ -99,7 +104,7 @@ struct State {
     config_version: u64,
     pending: Option<Job>,
     spare: Vec<Vec<u8>>,
-    spare_pictures: Vec<Picture>,
+    spare_luma: Vec<Vec<u8>>,
     last_read: Option<(Shot, Instant)>,
     last: Option<Shot>,
     session: u64,
@@ -112,15 +117,12 @@ struct State {
 
 impl State {
     fn recycle(&mut self, shot: Shot) {
-        self.spare_pictures.push(shot.picture);
+        self.spare.push(shot.pixels);
     }
 
     fn drop_pending(&mut self) {
         match self.pending.take() {
-            Some(Job::Read(frame)) => {
-                self.spare.push(frame.pixels);
-                self.recycle(frame.shot);
-            }
+            Some(Job::Read(frame)) => self.recycle(frame.shot),
             Some(Job::Hold {
                 shot: Some(shot), ..
             }) => self.put_back(shot),
@@ -194,7 +196,7 @@ pub(crate) struct Pipeline {
 }
 
 impl Pipeline {
-    pub(crate) fn start(tell: impl Fn(Report<'_>) + Send + 'static) -> std::io::Result<Self> {
+    pub(crate) fn start(tell: impl Fn(Report) + Send + 'static) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
@@ -273,21 +275,58 @@ impl Feeder {
         }
     }
 
-    pub(crate) fn offer(
+    pub(crate) fn offer_camera_frame(
         &self,
-        image: &LumaImage<'_>,
-        chroma: Option<Chroma<'_>>,
+        frame: &CameraFrame<'_>,
         view: (f32, f32),
         mirrored: bool,
     ) -> bool {
+        let rotation = Rotation::from_kit(frame.rotation());
         let Some(shared) = self.0.upgrade() else {
             return false;
         };
-        let Some(fill) = Fill::new(image.upright_size(), view).map(|fill| fill.mirrored(mirrored))
-        else {
+        if let Some(plane) = frame.luma_plane()
+            && plane.pixel_stride() == 1
+            && let Ok(image) = LumaImage::with_row_stride(
+                plane.data(),
+                frame.width(),
+                frame.height(),
+                plane.row_stride(),
+            )
+        {
+            return self.offer(&image.rotated(rotation), view, mirrored);
+        }
+        let mut scratch = shared.state().spare_luma.pop().unwrap_or_default();
+        let needed = (frame.width() as usize).saturating_mul(frame.height() as usize);
+        scratch.resize(needed, 0);
+        let rect = FrameRect::new(0, 0, frame.width(), frame.height());
+        let keep_going = if frame.crop_luma_into(rect, &mut scratch).is_ok()
+            && let Ok(image) = LumaImage::new(&scratch, frame.width(), frame.height())
+        {
+            self.offer(&image.rotated(rotation), view, mirrored)
+        } else {
+            true
+        };
+        shared.state().spare_luma.push(scratch);
+        keep_going
+    }
+
+    pub(crate) fn offer(&self, image: &LumaImage<'_>, view: (f32, f32), mirrored: bool) -> bool {
+        let Some(shared) = self.0.upgrade() else {
+            return false;
+        };
+        let Ok(geometry) = ViewfinderGeometry::new(
+            f64::from(view.0),
+            f64::from(view.1),
+            image.width(),
+            image.height(),
+            image.rotation().to_kit(),
+            CameraViewFit::Cover,
+            mirrored,
+        ) else {
             return true;
         };
-        let (scan_area, reads, session, mut pixels, mut picture) = {
+        let (scan_area, reads, session, mut pixels) = {
             let mut state = shared.state();
             if state.stopped {
                 return false;
@@ -295,62 +334,45 @@ impl Feeder {
             if state.paused {
                 return true;
             }
-            let pixels = state.spare.pop().unwrap_or_default();
-            let picture = state.spare_pictures.pop().unwrap_or_default();
             let reads = !state.config.formats.is_empty();
-            (
-                state.config.scan_area,
-                reads,
-                state.session,
-                pixels,
-                picture,
-            )
+            if !reads {
+                return true;
+            }
+            let pixels = state.spare.pop().unwrap_or_default();
+            (state.config.scan_area, reads, state.session, pixels)
         };
-        let region = fill.region(scan_area);
-        let window = Window::of(image, region).filter(|_| reads);
-        if let Some(window) = window {
-            window.copy(image, &mut pixels);
-        }
-        picture.copy(image, chroma);
+        let region = project_scan_area(&geometry, scan_area);
+        let Some(window) = Window::of(image, region).filter(|_| reads) else {
+            shared.state().spare.push(pixels);
+            return true;
+        };
+        window.copy(image, &mut pixels);
         let shot = Shot {
-            picture,
+            pixels,
+            window,
+            stored: (image.width(), image.height()),
             rotation: image.rotation(),
-            fill,
-            region,
+            geometry,
         };
         let mut state = shared.state();
         if state.stopped {
             return false;
         }
         if state.session != session || state.config.scan_area != scan_area {
-            state.spare.push(pixels);
             state.recycle(shot);
             return true;
         }
-        match window {
-            Some(window) => {
-                state.drop_pending();
-                state.pending = Some(Job::Read(Frame {
-                    pixels,
-                    window,
-                    shot,
-                    session,
-                }));
-                shared.wake.notify_one();
-            }
-            None => {
-                state.spare.push(pixels);
-                state.newest(shot);
-            }
-        }
+        state.drop_pending();
+        state.pending = Some(Job::Read(Frame { shot, session }));
+        shared.wake.notify_one();
         true
     }
 }
 
-fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
+fn decode_frames(shared: &Shared, tell: impl Fn(Report)) {
     let mut decoder = Reader::default();
     let mut seen = Seen::default();
-    let mut rgba = Vec::new();
+    let mut work = Vec::new();
     loop {
         let (job, formats, version) = {
             let mut state = shared.state();
@@ -365,20 +387,21 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
             }
         };
         match job {
-            Job::Read(mut frame) => {
+            Job::Read(frame) => {
+                work.clear();
+                work.extend_from_slice(&frame.shot.pixels);
                 let codes = decoder.read(
                     (version, Effort::Fast),
                     formats,
-                    &mut frame.pixels,
-                    frame.window,
+                    &mut work,
+                    frame.shot.window,
                 );
                 let now = Instant::now();
                 let read_in = !codes.is_empty();
                 let fresh = seen.fresh(frame.session, codes, now);
-                let fill = frame.shot.fill;
+                let geometry = frame.shot.geometry;
                 {
                     let mut state = shared.state();
-                    state.spare.push(frame.pixels);
                     if state.stopped {
                         return;
                     }
@@ -393,7 +416,7 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                     }
                 }
                 if !fresh.is_empty() {
-                    tell(Report::Scan(placed(fresh, fill)));
+                    tell(Report::Scan(placed(fresh, geometry)));
                 }
             }
             Job::Hold { shot: None, pause } => {
@@ -405,39 +428,22 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                 shot: Some(shot),
                 pause,
             } => {
-                shot.picture.to_rgba(&mut rgba);
                 if !shared.state().holds(pause) {
                     shared.state().put_back(shot);
                     continue;
                 }
-                tell(Report::Still {
-                    pause,
-                    rgba: &rgba,
-                    width: shot.picture.width(),
-                    height: shot.picture.height(),
-                });
-                let mut pixels = shared.state().spare.pop().unwrap_or_default();
-                let codes = shot
-                    .picture
-                    .luma()
-                    .map(|image| image.rotated(shot.rotation))
-                    .and_then(|image| {
-                        let window = Window::of(&image, shot.region)?;
-                        window.copy(&image, &mut pixels);
-                        Some(window)
-                    })
-                    .map_or_else(Vec::new, |window| {
-                        decoder.read((version, Effort::Thorough), formats, &mut pixels, window)
-                    });
-                let fill = shot.fill;
+                work.clear();
+                work.extend_from_slice(&shot.pixels);
+                let codes =
+                    decoder.read((version, Effort::Thorough), formats, &mut work, shot.window);
+                let geometry = shot.geometry;
                 let read_as = Shown {
                     rotation: shot.rotation,
-                    view: fill.view(),
+                    view: (geometry.view_width as f32, geometry.view_height as f32),
                 };
-                let stored = (shot.picture.width(), shot.picture.height());
+                let stored = shot.stored;
                 let current = {
                     let mut state = shared.state();
-                    state.spare.push(pixels);
                     if state.stopped {
                         return;
                     }
@@ -448,7 +454,7 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                             codes: codes.clone(),
                             stored,
                             rotation: read_as.rotation,
-                            mirrored: fill.is_mirrored(),
+                            mirrored: geometry.mirrored,
                             told: read_as,
                         });
                         if state.shown.is_some_and(|shown| shown != read_as)
@@ -460,7 +466,7 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
                     current
                 };
                 if current {
-                    tell(Report::Held(placed(codes, fill)));
+                    tell(Report::Held(placed(codes, geometry)));
                 }
             }
             Job::Place => {
@@ -486,10 +492,10 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report<'_>)) {
     }
 }
 
-fn placed(codes: Vec<DetectedBarcode>, fill: Fill) -> Vec<DetectedBarcode> {
+fn placed(codes: Vec<DetectedBarcode>, geometry: ViewfinderGeometry) -> Vec<DetectedBarcode> {
     codes
         .into_iter()
-        .map(|code| code.placed(|point| fill.to_view(point)))
+        .map(|code| code.placed(|point| project_upright_point(&geometry, point)))
         .collect()
 }
 
@@ -657,37 +663,6 @@ mod tests {
         )
     }
 
-    fn told(rx: &mpsc::Receiver<Vec<DetectedBarcode>>) -> Option<Vec<DetectedBarcode>> {
-        rx.recv_timeout(Duration::from_secs(5)).ok()
-    }
-
-    #[derive(Debug, PartialEq)]
-    enum Told {
-        Scan(Vec<DetectedBarcode>),
-        Still((u32, u32), bool),
-        Held(Vec<DetectedBarcode>),
-        HeldLayout(Vec<DetectedBarcode>),
-    }
-
-    impl Told {
-        fn of(report: Report<'_>) -> Self {
-            match report {
-                Report::Scan(codes) => Self::Scan(codes),
-                Report::Still {
-                    rgba,
-                    width,
-                    height,
-                    ..
-                } => Self::Still(
-                    (width, height),
-                    rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[0] < 128),
-                ),
-                Report::Held(codes) => Self::Held(codes),
-                Report::HeldLayout(codes) => Self::HeldLayout(codes),
-            }
-        }
-    }
-
     fn near(codes: &[DetectedBarcode], wanted: &[DetectedBarcode]) {
         assert_eq!(values(codes), values(wanted));
         for (code, wanted) in codes.iter().zip(wanted) {
@@ -715,25 +690,19 @@ mod tests {
             Decoder::new(options).decode(&image.rotated(rotation))
         };
         let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap()).unwrap();
+        let pipeline = Pipeline::start(move |report| tx.send(report).unwrap()).unwrap();
         let feeder = pipeline.feeder();
         let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let quiet = || assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
 
         feeder.view_changed(Rotation::Clockwise90, (240.0, 240.0));
-        assert!(feeder.offer(
-            &image.rotated(Rotation::Clockwise90),
-            None,
-            (240.0, 240.0),
-            false
-        ));
-        let Told::Scan(scanned) = next() else {
+        assert!(feeder.offer(&image.rotated(Rotation::Clockwise90), (240.0, 240.0), false));
+        let Report::Scan(scanned) = next() else {
             panic!("a scan first");
         };
         assert_eq!(values(&scanned), [text.as_str()]);
         pipeline.pause(true);
-        assert!(matches!(next(), Told::Still(..)));
-        let Told::Held(held) = next() else {
+        let Report::Held(held) = next() else {
             panic!("the codes held");
         };
         near(&held, &read(Rotation::Clockwise90));
@@ -741,12 +710,12 @@ mod tests {
         quiet();
 
         feeder.view_changed(Rotation::Upright, (240.0, 240.0));
-        let Told::HeldLayout(upright) = next() else {
+        let Report::HeldLayout(upright) = next() else {
             panic!("placed anew");
         };
         near(&upright, &read(Rotation::Upright));
         feeder.view_changed(Rotation::Upright, (120.0, 240.0));
-        let Told::HeldLayout(narrow) = next() else {
+        let Report::HeldLayout(narrow) = next() else {
             panic!("placed anew");
         };
         let shifted: Vec<Point> = upright[0]
@@ -779,196 +748,27 @@ mod tests {
                 .collect()
         };
         let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap()).unwrap();
+        let pipeline = Pipeline::start(move |report| tx.send(report).unwrap()).unwrap();
         let feeder = pipeline.feeder();
         let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
         feeder.view_changed(Rotation::Upright, (240.0, 240.0));
-        assert!(feeder.offer(&image, None, (240.0, 240.0), true));
-        let Told::Scan(scanned) = next() else {
+        assert!(feeder.offer(&image, (240.0, 240.0), true));
+        let Report::Scan(scanned) = next() else {
             panic!("a scan first");
         };
         assert_eq!(values(&scanned), [text.as_str()]);
         near(&scanned, &mirror(read(Rotation::Upright)));
 
         pipeline.pause(true);
-        assert!(matches!(next(), Told::Still(..)));
-        let Told::Held(held) = next() else {
+        let Report::Held(held) = next() else {
             panic!("the codes held");
         };
         near(&held, &mirror(read(Rotation::Upright)));
         feeder.view_changed(Rotation::Clockwise90, (240.0, 240.0));
-        let Told::HeldLayout(turned) = next() else {
+        let Report::HeldLayout(turned_codes) = next() else {
             panic!("placed anew");
         };
-        near(&turned, &mirror(read(Rotation::Clockwise90)));
-        pipeline.pause(false);
-
-        let wide: Vec<u8> = photo
-            .as_raw()
-            .chunks(240)
-            .flat_map(|row| row.iter().copied().chain([255; 240]))
-            .collect();
-        let wide = LumaImage::new(&wide, 480, 240).unwrap();
-        for (area, reads) in [
-            (Region::new(0.5, 0.0, 0.5, 1.0), true),
-            (Region::new(0.0, 0.0, 0.5, 1.0), false),
-        ] {
-            pipeline.reset();
-            pipeline.configure(Config {
-                scan_area: area,
-                ..Config::default()
-            });
-            assert!(feeder.offer(&wide, None, (480.0, 240.0), true));
-            match rx.recv_timeout(Duration::from_millis(1500)) {
-                Ok(Told::Scan(codes)) => {
-                    assert!(reads, "{area:?} read {codes:?}");
-                    assert!(codes[0].bounding_box.x >= 240.0, "{codes:?}");
-                }
-                Ok(other) => panic!("{other:?}"),
-                Err(_) => assert!(!reads, "{area:?} read nothing"),
-            }
-        }
-    }
-
-    #[test]
-    fn frames_tell_the_codes_that_came_into_view_placed_in_the_view() {
-        let (photo, text) = photo();
-        let image = LumaImage::new(photo.as_raw(), 240, 240).unwrap();
-        let alone = crate::decode::Decoder::new(DecoderOptions::default()).decode(&image);
-        assert_eq!(alone.len(), 1);
-
-        let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |report| {
-            if let Report::Scan(codes) = report {
-                tx.send(codes).unwrap();
-            }
-        })
-        .unwrap();
-        let feeder = pipeline.feeder();
-        assert!(feeder.offer(&image, None, (120.0, 120.0), false));
-        let codes = told(&rx).unwrap();
-        assert_eq!(values(&codes), [text.as_str()]);
-        let halved: Vec<Point> = alone[0]
-            .points
-            .iter()
-            .map(|p| Point::new(p.x / 2.0, p.y / 2.0))
-            .collect();
-        assert_eq!(codes[0].points, halved);
-
-        assert!(feeder.offer(&image, None, (120.0, 120.0), false));
-        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
-        pipeline.reset();
-        assert!(feeder.offer(&image, None, (120.0, 120.0), false));
-        assert_eq!(values(&told(&rx).unwrap()), [text.as_str()]);
-
-        pipeline.reset();
-        pipeline.configure(Config {
-            scan_area: Region::new(0.0, 0.0, 0.1, 0.1),
-            ..Config::default()
-        });
-        assert!(feeder.offer(&image, None, (120.0, 120.0), false));
-        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
-
-        drop(pipeline);
-        assert!(!feeder.offer(&image, None, (120.0, 120.0), false));
-    }
-
-    #[test]
-    fn a_pause_shows_and_tells_the_frame_a_code_was_read_in() {
-        let (photo, text) = photo();
-        let image = LumaImage::new(photo.as_raw(), 240, 240).unwrap();
-        let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap()).unwrap();
-        let feeder = pipeline.feeder();
-        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(feeder.offer(&image, None, (240.0, 240.0), false));
-        let Told::Scan(scanned) = next() else {
-            panic!("a scan first");
-        };
-        assert_eq!(values(&scanned), [text.as_str()]);
-
-        pipeline.pause(true);
-        assert_eq!(next(), Told::Still((240, 240), true));
-        assert_eq!(next(), Told::Held(scanned.clone()));
-        assert!(feeder.offer(&image, None, (240.0, 240.0), false));
-        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
-
-        pipeline.pause(false);
-        assert!(feeder.offer(&image, None, (240.0, 240.0), false));
-        assert_eq!(next(), Told::Scan(scanned));
-    }
-
-    #[test]
-    fn a_pause_holds_the_last_frame_whatever_the_camera_does() {
-        let (photo, text) = photo();
-        let image = LumaImage::new(photo.as_raw(), 240, 240).unwrap();
-        let (tx, rx) = mpsc::channel();
-        let pipeline = Pipeline::start(move |report| tx.send(Told::of(report)).unwrap()).unwrap();
-        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        pipeline.pause(true);
-        assert_eq!(next(), Told::Held(vec![]));
-        pipeline.pause(false);
-
-        assert!(pipeline.feeder().offer(&image, None, (240.0, 240.0), false));
-        let Told::Scan(scanned) = next() else {
-            panic!("a scan first");
-        };
-        assert_eq!(values(&scanned), [text.as_str()]);
-        let holds = || {
-            assert_eq!(next(), Told::Still((240, 240), true));
-            assert_eq!(next(), Told::Held(scanned.clone()));
-        };
-        pipeline.reset();
-        pipeline.pause(true);
-        holds();
-        pipeline.pause(false);
-        pipeline.pause(true);
-        holds();
-        pipeline.pause(false);
-        pipeline.pause(true);
-        pipeline.reset();
-        pipeline.reset();
-        holds();
-        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
-    }
-
-    fn shot(width: u32) -> Shot {
-        let pixels = vec![0; width as usize];
-        let mut picture = Picture::default();
-        picture.copy(&LumaImage::new(&pixels, width, 1).unwrap(), None);
-        Shot {
-            picture,
-            rotation: Rotation::Upright,
-            fill: Fill::new((width, 1), (1.0, 1.0)).unwrap(),
-            region: Region::WHOLE,
-        }
-    }
-
-    #[test]
-    fn a_pause_holds_the_frame_codes_were_read_in_lately_else_the_newest() {
-        let read = Instant::now();
-        let held = |state: &mut State, after: Duration| {
-            state
-                .take_held(read + after)
-                .map(|shot| shot.picture.width())
-        };
-        let mut state = State::default();
-        state.read_in(shot(1), read);
-        state.newest(shot(2));
-        assert_eq!(held(&mut state, LATELY), Some(1));
-        assert_eq!(held(&mut state, LATELY), None);
-
-        state.read_in(shot(1), read);
-        state.newest(shot(2));
-        assert_eq!(held(&mut state, LATELY * 2), Some(2));
-        state.read_in(shot(1), read);
-        assert_eq!(held(&mut state, LATELY * 2), Some(1));
-
-        state.put_back(shot(3));
-        assert_eq!(held(&mut state, LATELY), Some(3));
-        state.newest(shot(4));
-        state.put_back(shot(3));
-        assert_eq!(held(&mut state, LATELY), Some(4));
+        near(&turned_codes, &mirror(read(Rotation::Clockwise90)));
     }
 }

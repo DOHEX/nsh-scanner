@@ -1,9 +1,9 @@
-name: iOS demo package
+name: iOS Demo Package
 
 # The demo app as an unsigned .ipa, for trying the iOS camera on a device
 # without a Mac: a sideloading tool (Sideloadly, AltStore) signs it with
 # the tester's Apple ID and installs it. Run by hand from the Actions tab;
-# also on pull requests that change the iOS camera.
+# also on pull requests that change the camera integration.
 on:
   workflow_dispatch:
     inputs:
@@ -13,16 +13,24 @@ on:
         required: true
   pull_request:
     paths:
-      - src/ios.rs
-      - src/orientation.rs
+      - src/view.rs
+      - src/module.rs
+      - Cargo.toml
+      - nsh.json
+      - rust-toolchain.toml
       - mise.toml
       - .github/workflows/ios-ipa.yml
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
   BUNDLE_ID: ${{ inputs.bundle-id || 'io.github.dohex.nshscanner.demo' }}
 
 jobs:
@@ -34,13 +42,23 @@ jobs:
       run:
         working-directory: examples/scan-demo
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          targets: aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
-      # The nsh CLI mise.toml names.
-      - uses: jdx/mise-action@v5
+          persist-credentials: false
+      # Rust (rust-toolchain.toml) and the nsh CLI mise.toml names.
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5
+      - run: rustup target add aarch64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-targets: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            examples/scan-demo/target
+            examples/scan-demo/.nsh
+            ~/.cache/nsh
+          key: ios-ipa-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
+          restore-keys: ios-ipa-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-
       - run: nsh component add ios
       # Without --sign and --profile nsh writes an unsigned .app.
       - run: nsh package --target ios --id "$BUNDLE_ID" -o out
@@ -52,7 +70,7 @@ jobs:
           cp -R "$app" ipa/Payload/
           (cd ipa && zip -qry ../scan-demo-unsigned.ipa Payload)
           ls -la scan-demo-unsigned.ipa
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: scan-demo-unsigned-ipa
           path: examples/scan-demo/scan-demo-unsigned.ipa
