@@ -7,6 +7,15 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+### Added
+
+- Desktop camera scanning on macOS and Linux via `nsh-camera-kit`.
+
+### Changed
+
+- Replaced the crate's built-in Android (`android/`, `src/android.rs`) and iOS (`src/ios.rs`) camera backends with `nsh-camera-kit` (`Camera`, `CameraSession`, `CameraView`, `ViewfinderGeometry`, and zero-copy borrowed `Frame` luma planes). See `docs/adr/0023-camera-capture-via-nsh-camera-kit.md`.
+- `paused` now freezes the native `CameraView` preview surface directly via `CameraSession::pause()` instead of copying full-frame color buffers and converting YUV to RGBA on every frame.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

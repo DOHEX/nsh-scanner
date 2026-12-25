@@ -6,21 +6,9 @@ mod format;
 mod geometry;
 mod image;
 mod module;
-#[cfg(any(target_os = "ios", test))]
-mod orientation;
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-mod picture;
-#[cfg(any(target_os = "android", target_os = "ios", test))]
 mod pipeline;
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-mod throttle;
 mod view;
 mod wire;
-
-#[cfg(target_os = "android")]
-mod android;
-#[cfg(target_os = "ios")]
-mod ios;
 
 use nsh_core::prelude::*;
 
@@ -49,10 +37,20 @@ fn native(registry: &mut Registry) {
 
 #[native_components(android)]
 fn components(components: &nsh::Components) {
-    android::register(components);
+    nsh_camera_kit::register_android_components(components);
 }
 
 #[native_components(ios)]
 fn ios_components(components: &nsh_platform_ios::Components) {
-    ios::register(components);
+    nsh_camera_kit::register_ios_components(components);
+}
+
+#[native_components(linux)]
+fn linux_components(components: &nsh_platform_linux::Components) {
+    nsh_camera_kit::register_linux_components(components);
+}
+
+#[native_components(macos)]
+fn macos_components(components: &nsh_platform_macos::Components) {
+    nsh_camera_kit::register_macos_components(components);
 }

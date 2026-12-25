@@ -63,13 +63,6 @@ jobs:
           export AR_aarch64_linux_android="$ndk/llvm-ar"
           cargo clippy --target aarch64-linux-android --locked -- -D warnings
           cargo clippy --target aarch64-linux-android --locked --all-features -- -D warnings
-      # android/build.sh compiles against this platform, with this JDK.
-      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35"'
-      - uses: actions/setup-java@v6
-        with:
-          distribution: zulu
-          java-version-file: android/.java-version
-      - run: android/build.sh --check
 
   ios:
     name: iOS
@@ -81,36 +74,8 @@ jobs:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      # The camera's AVFoundation code compiles only for iOS; the device's
-      # and the simulator's builds both.
       - run: cargo clippy --target aarch64-apple-ios --locked --all-features -- -D warnings
       - run: cargo clippy --target aarch64-apple-ios-sim --locked --all-features -- -D warnings
-
-  android-camera:
-    name: Android camera (emulator)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      # The emulator runs on KVM, which the runner's user cannot open by
-      # default.
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      # android/test/run.sh compiles against this platform, with the
-      # runner's JDK, and builds the stand-ins with its NDK.
-      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35"'
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          arch: x86_64
-          target: google_apis
-          # The emulated back camera, which the camera's tests open.
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
-          disable-animations: true
-          script: android/test/run.sh
 
   demo:
     name: Demo app

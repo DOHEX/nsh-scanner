@@ -1,3 +1,4 @@
+use nsh_camera_kit::{FramePoint, ViewPoint, ViewfinderGeometry};
 use nsh_core::prelude::*;
 
 use crate::image::{LumaImage, Rotation};
@@ -163,92 +164,89 @@ impl Window {
     }
 }
 
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Fill {
-    frame: (f32, f32),
-    view: (f32, f32),
-    scale: f32,
-    offset: (f32, f32),
-    mirrored: bool,
-}
-
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-impl Fill {
-    pub(crate) fn new(frame: (u32, u32), view: (f32, f32)) -> Option<Self> {
-        let frame = (frame.0 as f32, frame.1 as f32);
-        if !(frame.0 > 0.0 && frame.1 > 0.0 && view.0 > 0.0 && view.1 > 0.0) {
-            return None;
-        }
-        let scale = (view.0 / frame.0).max(view.1 / frame.1);
-        Some(Self {
-            frame,
-            view,
-            scale,
-            offset: (
-                (view.0 - frame.0 * scale) / 2.0,
-                (view.1 - frame.1 * scale) / 2.0,
-            ),
-            mirrored: false,
-        })
-    }
-
-    pub(crate) fn mirrored(self, mirrored: bool) -> Self {
-        Self { mirrored, ..self }
-    }
-
-    pub(crate) fn is_mirrored(&self) -> bool {
-        self.mirrored
-    }
-
-    pub(crate) fn region(&self, area: Region) -> Region {
-        let x = if self.mirrored {
-            1.0 - area.x - area.width
-        } else {
-            area.x
-        };
-        let to_frame =
-            |at: f32, view: f32, offset: f32, frame: f32| (at * view - offset) / self.scale / frame;
-        Region::new(
-            to_frame(x, self.view.0, self.offset.0, self.frame.0),
-            to_frame(area.y, self.view.1, self.offset.1, self.frame.1),
-            area.width * self.view.0 / self.scale / self.frame.0,
-            area.height * self.view.1 / self.scale / self.frame.1,
-        )
-    }
-
-    pub(crate) fn to_view(self, point: Point) -> Point {
-        let x = if self.mirrored {
-            self.frame.0 - point.x
-        } else {
-            point.x
-        };
-        Point::new(
-            x * self.scale + self.offset.0,
-            point.y * self.scale + self.offset.1,
-        )
-    }
-
-    pub(crate) fn view(&self) -> (f32, f32) {
-        self.view
+pub(crate) fn upright_to_frame_point(
+    point: Point,
+    raw_size: (u32, u32),
+    rotation: Rotation,
+) -> FramePoint {
+    let (raw_w, raw_h) = (f64::from(raw_size.0), f64::from(raw_size.1));
+    let (x, y) = (f64::from(point.x), f64::from(point.y));
+    match rotation {
+        Rotation::Upright => FramePoint::new(x, y),
+        Rotation::Clockwise90 => FramePoint::new(y, raw_h - x),
+        Rotation::Clockwise180 => FramePoint::new(raw_w - x, raw_h - y),
+        Rotation::Clockwise270 => FramePoint::new(raw_w - y, x),
     }
 }
 
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-pub(crate) fn turned(point: Point, size: (u32, u32), from: Rotation, to: Rotation) -> Point {
-    let (width, height) = (size.0 as f32, size.1 as f32);
-    let (x, y) = match from {
-        Rotation::Upright => (point.x, point.y),
-        Rotation::Clockwise90 => (point.y, height - point.x),
-        Rotation::Clockwise180 => (width - point.x, height - point.y),
-        Rotation::Clockwise270 => (width - point.y, point.x),
+pub(crate) fn frame_point_to_upright(
+    point: FramePoint,
+    raw_size: (u32, u32),
+    rotation: Rotation,
+) -> Point {
+    let (raw_w, raw_h) = (f64::from(raw_size.0), f64::from(raw_size.1));
+    let (x, y) = (point.x, point.y);
+    let (ux, uy) = match rotation {
+        Rotation::Upright => (x, y),
+        Rotation::Clockwise90 => (raw_h - y, x),
+        Rotation::Clockwise180 => (raw_w - x, raw_h - y),
+        Rotation::Clockwise270 => (y, raw_w - x),
     };
-    match to {
-        Rotation::Upright => Point::new(x, y),
-        Rotation::Clockwise90 => Point::new(height - y, x),
-        Rotation::Clockwise180 => Point::new(width - x, height - y),
-        Rotation::Clockwise270 => Point::new(y, width - x),
+    Point::new(ux as f32, uy as f32)
+}
+
+pub(crate) fn project_scan_area(geometry: &ViewfinderGeometry, area: Region) -> Region {
+    let left = f64::from(area.x) * geometry.view_width;
+    let top = f64::from(area.y) * geometry.view_height;
+    let right = left + f64::from(area.width) * geometry.view_width;
+    let bottom = top + f64::from(area.height) * geometry.view_height;
+    let raw_size = (geometry.frame_width, geometry.frame_height);
+    let rotation = Rotation::from_kit(geometry.rotation);
+    let (upright_w, upright_h) = geometry.upright_frame_size();
+    let corners = [
+        ViewPoint::new(left, top),
+        ViewPoint::new(right, top),
+        ViewPoint::new(left, bottom),
+        ViewPoint::new(right, bottom),
+    ];
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for corner in corners {
+        let Some(raw_pt) = geometry.view_to_frame(corner) else {
+            return Region::new(0.0, 0.0, 0.0, 0.0);
+        };
+        let upright = frame_point_to_upright(raw_pt, raw_size, rotation);
+        min_x = min_x.min(upright.x);
+        max_x = max_x.max(upright.x);
+        min_y = min_y.min(upright.y);
+        max_y = max_y.max(upright.y);
     }
+    let w = upright_w as f32;
+    let h = upright_h as f32;
+    Region::new(
+        min_x / w,
+        min_y / h,
+        (max_x - min_x) / w,
+        (max_y - min_y) / h,
+    )
+}
+
+pub(crate) fn project_upright_point(geometry: &ViewfinderGeometry, point: Point) -> Point {
+    let raw_size = (geometry.frame_width, geometry.frame_height);
+    let rotation = Rotation::from_kit(geometry.rotation);
+    let raw = upright_to_frame_point(point, raw_size, rotation);
+    geometry
+        .frame_to_view(raw)
+        .map_or(Point::default(), |view| {
+            Point::new(view.x as f32, view.y as f32)
+        })
+}
+
+pub(crate) fn turned(point: Point, size: (u32, u32), from: Rotation, to: Rotation) -> Point {
+    let raw = upright_to_frame_point(point, size, from);
+    frame_point_to_upright(raw, size, to)
 }
 
 fn span(start: f32, len: f32, size: u32) -> (u32, u32) {
@@ -260,6 +258,8 @@ fn span(start: f32, len: f32, size: u32) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    use nsh_camera_kit::CameraViewFit;
+
     use super::*;
 
     const STORED: [u8; 6] = [0, 1, 2, 3, 4, 5];
@@ -347,76 +347,43 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_covers_its_view_and_cuts_its_overflow_evenly() {
-        let fill = Fill::new((720, 1280), (400.0, 600.0)).unwrap();
-        let scale = 400.0 / 720.0;
-        let cut = (1280.0 * scale - 600.0) / 2.0;
-        let origin = fill.to_view(Point::new(0.0, 0.0));
-        assert!(
-            origin.x.abs() < 1e-3 && (origin.y + cut).abs() < 1e-3,
-            "{origin:?}"
-        );
-        let corner = fill.to_view(Point::new(720.0, 1280.0));
-        assert!((corner.x - 400.0).abs() < 1e-3 && (corner.y - (600.0 + cut)).abs() < 1e-3);
-
-        let whole = fill.region(Region::WHOLE);
-        let rows = 600.0 / scale / 1280.0;
-        assert!(
-            whole.x.abs() < 1e-6 && (whole.width - 1.0).abs() < 1e-6,
-            "{whole:?}"
-        );
-        assert!((whole.y - (1.0 - rows) / 2.0).abs() < 1e-6, "{whole:?}");
-        assert!((whole.height - rows).abs() < 1e-6, "{whole:?}");
-
+    fn viewfinder_geometry_projects_scan_area_and_points_consistently() {
+        let geo = ViewfinderGeometry::new(
+            400.0,
+            600.0,
+            1280,
+            720,
+            nsh_camera_kit::Rotation::Clockwise90,
+            CameraViewFit::Cover,
+            false,
+        )
+        .unwrap();
         let area = Region::new(0.25, 0.5, 0.5, 0.25);
-        let region = fill.region(area);
-        let back = fill.to_view(Point::new(region.x * 720.0, region.y * 1280.0));
-        assert!(
-            (back.x - 100.0).abs() < 1e-3 && (back.y - 300.0).abs() < 1e-3,
-            "{back:?}"
-        );
-    }
+        let region = project_scan_area(&geo, area);
+        let top_left = project_upright_point(&geo, Point::new(region.x * 720.0, region.y * 1280.0));
+        assert!((top_left.x - 100.0).abs() < 1e-2 && (top_left.y - 300.0).abs() < 1e-2);
 
-    #[test]
-    fn a_mirrored_view_shows_the_frame_left_for_right() {
-        let plain = Fill::new((720, 1280), (400.0, 600.0)).unwrap();
-        let fill = plain.mirrored(true);
-        assert!(fill.is_mirrored() && !plain.is_mirrored());
-        let left = fill.to_view(Point::new(0.0, 640.0));
-        assert!(
-            (left.x - 400.0).abs() < 1e-3 && (left.y - 300.0).abs() < 1e-3,
-            "{left:?}"
+        let mirrored = ViewfinderGeometry::new(
+            400.0,
+            600.0,
+            1280,
+            720,
+            nsh_camera_kit::Rotation::Clockwise90,
+            CameraViewFit::Cover,
+            true,
+        )
+        .unwrap();
+        let mirrored_region = project_scan_area(&mirrored, Region::new(0.0, 0.25, 0.25, 0.5));
+        assert!((mirrored_region.x - 0.75).abs() < 1e-4);
+        assert!((mirrored_region.width - 0.25).abs() < 1e-4);
+        let mirrored_corner = project_upright_point(
+            &mirrored,
+            Point::new(
+                (mirrored_region.x + mirrored_region.width) * 720.0,
+                mirrored_region.y * 1280.0,
+            ),
         );
-        let point = Point::new(180.0, 200.0);
-        let (shown, as_is) = (fill.to_view(point), plain.to_view(point));
-        assert!(
-            (shown.x - (400.0 - as_is.x)).abs() < 1e-3,
-            "{shown:?} {as_is:?}"
-        );
-        assert!((shown.y - as_is.y).abs() < 1e-3);
-
-        let area = Region::new(0.0, 0.25, 0.25, 0.5);
-        let region = fill.region(area);
-        assert!(
-            (region.x - 0.75).abs() < 1e-6 && (region.width - 0.25).abs() < 1e-6,
-            "{region:?}"
-        );
-        assert_eq!(region.y, plain.region(area).y);
-        let corner = fill.to_view(Point::new(
-            (region.x + region.width) * 720.0,
-            region.y * 1280.0,
-        ));
-        assert!(
-            (corner.x - 0.0).abs() < 1e-3 && (corner.y - 150.0).abs() < 1e-3,
-            "{corner:?}"
-        );
-    }
-
-    #[test]
-    fn nothing_fills_an_empty_view() {
-        assert_eq!(Fill::new((720, 1280), (0.0, 600.0)), None);
-        assert_eq!(Fill::new((720, 1280), (f32::NAN, 600.0)), None);
-        assert_eq!(Fill::new((0, 1280), (400.0, 600.0)), None);
+        assert!(mirrored_corner.x.abs() < 1e-2 && (mirrored_corner.y - 150.0).abs() < 1e-2);
     }
 
     #[test]

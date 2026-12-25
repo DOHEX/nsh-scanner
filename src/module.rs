@@ -1,3 +1,10 @@
+use std::{
+    future::Future,
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
+
+use nsh_camera_kit::{Authorization, Camera};
 use nsh_core::prelude::*;
 
 use crate::fake;
@@ -24,22 +31,37 @@ pub enum CameraAccess {
     Undeclared,
 }
 
+pub(crate) fn access_from_authorization(auth: Authorization) -> CameraAccess {
+    match auth {
+        Authorization::Granted => CameraAccess::Granted,
+        Authorization::NotDetermined => CameraAccess::NotDetermined,
+        Authorization::Denied | Authorization::Restricted => CameraAccess::Denied,
+        Authorization::Undeclared => CameraAccess::Undeclared,
+        _ => CameraAccess::Unavailable,
+    }
+}
+
+fn poll_immediate<F: Future>(future: F) -> Option<F::Output> {
+    let waker = Waker::noop();
+    let mut cx = Context::from_waker(waker);
+    match pin!(future).poll(&mut cx) {
+        Poll::Ready(output) => Some(output),
+        Poll::Pending => None,
+    }
+}
+
 /// The camera, for scanning.
 #[module]
 pub struct Scanner;
 
 #[module]
 impl Scanner {
-    /// Resolves with whether there is a camera `ScannerView` scans with:
-    /// on Android devices with a camera, and iPhones and iPads; not in
-    /// the iOS simulator, on Mac Catalyst, the desktops or the web, where
-    /// `ScannerView` reports
-    /// `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`. Headless runs answer from
-    /// the fake camera, as all three functions do.
+    /// Resolves with whether there is a camera `ScannerView` scans with.
+    /// Headless runs answer from the fake camera, as all three functions do.
     pub async fn available() -> bool {
         match fake::installed() {
             Some(fake) => fake.access() != CameraAccess::Unavailable,
-            None => platform::available(),
+            None => Camera::available().await,
         }
     }
 
@@ -48,7 +70,13 @@ impl Scanner {
     /// (no camera to scan with) or `"undeclared"` (the app does not
     /// declare the camera's permission). Asks the user nothing.
     pub fn access() -> CameraAccess {
-        fake::installed().map_or_else(platform::access, |fake| fake.access())
+        fake::installed().map_or_else(
+            || {
+                poll_immediate(Camera::authorization())
+                    .map_or(CameraAccess::Unavailable, access_from_authorization)
+            },
+            |fake| fake.access(),
+        )
     }
 
     /// Asks the user to let the app use the camera with the system's
@@ -58,29 +86,7 @@ impl Scanner {
     pub async fn request_access() -> CameraAccess {
         match fake::installed() {
             Some(fake) => fake.ask(),
-            None => platform::request_access().await,
+            None => access_from_authorization(Camera::request_authorization().await),
         }
-    }
-}
-
-#[cfg(target_os = "android")]
-use crate::android as platform;
-#[cfg(target_os = "ios")]
-use crate::ios as platform;
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod platform {
-    use super::CameraAccess;
-
-    pub(crate) fn available() -> bool {
-        false
-    }
-
-    pub(crate) fn access() -> CameraAccess {
-        CameraAccess::Unavailable
-    }
-
-    pub(crate) async fn request_access() -> CameraAccess {
-        CameraAccess::Unavailable
     }
 }

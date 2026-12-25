@@ -112,7 +112,6 @@ pub struct DetectedBarcode {
     pub points: Vec<Point>,
 }
 
-#[cfg(any(target_os = "android", target_os = "ios", test))]
 impl DetectedBarcode {
     pub(crate) fn placed(mut self, place: impl Fn(Point) -> Point) -> Self {
         for point in &mut self.points {
@@ -272,7 +271,6 @@ impl Decoder {
         codes
     }
 
-    #[cfg(any(target_os = "android", target_os = "ios", test))]
     pub(crate) fn decode_window(
         &mut self,
         pixels: &mut [u8],

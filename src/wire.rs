@@ -5,82 +5,11 @@ use crate::{
     decode::{DetectedBarcode, Sequence},
     facing::CameraFacing,
     format::BarcodeFormat,
-    geometry::{Point, Rect, Region},
+    geometry::{Point, Rect},
 };
 
 pub(crate) fn formats_json(formats: &[BarcodeFormat]) -> JsonValue {
     formats.iter().map(|format| format.name()).collect()
-}
-
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-pub(crate) fn formats_of(json: Option<&JsonValue>) -> Vec<BarcodeFormat> {
-    json.and_then(JsonValue::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|name| BarcodeFormat::from_name(name.as_str()?))
-        .collect()
-}
-
-pub(crate) fn region_json(region: Region) -> JsonValue {
-    json!({
-        "x": region.x,
-        "y": region.y,
-        "width": region.width,
-        "height": region.height,
-    })
-}
-
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-pub(crate) fn region_of(json: Option<&JsonValue>) -> Region {
-    let Some(json) = json.filter(|json| json.is_object()) else {
-        return Region::WHOLE;
-    };
-    Region::new(
-        number(json, "x"),
-        number(json, "y"),
-        number(json, "width"),
-        number(json, "height"),
-    )
-}
-
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-pub(crate) fn scan_json(codes: &[DetectedBarcode]) -> JsonValue {
-    let codes: Vec<JsonValue> = codes
-        .iter()
-        .map(|code| {
-            let mut json = json!({
-                "rawValue": code.raw_value,
-                "bytes": code.bytes,
-                "format": code.format.name(),
-                "gs1": code.gs1,
-                "boundingBox": {
-                    "x": code.bounding_box.x,
-                    "y": code.bounding_box.y,
-                    "width": code.bounding_box.width,
-                    "height": code.bounding_box.height,
-                },
-                "points": code.points.iter().map(|p| json!({ "x": p.x, "y": p.y })).collect::<Vec<_>>(),
-            });
-            if let Some(sequence) = code.sequence {
-                json["sequence"] = json!({
-                    "index": sequence.index,
-                    "total": sequence.total,
-                    "parity": sequence.parity,
-                });
-            }
-            json
-        })
-        .collect();
-    json!({ "codes": codes })
-}
-
-pub(crate) fn codes_of(data: &JsonValue) -> Vec<DetectedBarcode> {
-    data.get("codes")
-        .and_then(JsonValue::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(code_of)
-        .collect()
 }
 
 pub(crate) fn code_of(code: &JsonValue) -> Option<DetectedBarcode> {
@@ -142,32 +71,8 @@ fn sequence_of(json: &JsonValue) -> Option<Sequence> {
     (index < total && total <= 16 && parity <= 0xff).then(|| Sequence::new(index, total, parity))
 }
 
-pub(crate) fn ready_of(data: &JsonValue) -> (bool, f32) {
-    let torch = data
-        .get("torch")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false);
-    let zoom = data
-        .get("maxZoom")
-        .and_then(JsonValue::as_f64)
-        .map_or(1.0, |zoom| zoom as f32);
-    (torch, if zoom >= 1.0 { zoom } else { 1.0 })
-}
-
-#[cfg(any(target_os = "ios", test))]
-pub(crate) fn ready_json(torch: bool, max_zoom: f32) -> JsonValue {
-    json!({ "torch": torch, "maxZoom": max_zoom })
-}
-
 pub(crate) fn facing_json(facing: CameraFacing) -> JsonValue {
     facing.name().into()
-}
-
-#[cfg(any(target_os = "android", target_os = "ios", test))]
-pub(crate) fn facing_of(json: Option<&JsonValue>) -> CameraFacing {
-    json.and_then(JsonValue::as_str)
-        .and_then(CameraFacing::from_name)
-        .unwrap_or_default()
 }
 
 pub(crate) fn zoom_json(zoom: f32) -> JsonValue {
@@ -178,18 +83,6 @@ pub(crate) fn zoom_json(zoom: f32) -> JsonValue {
     })
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub(crate) fn error_json(code: &str, message: &str) -> JsonValue {
-    json!({ "code": code, "message": message })
-}
-
-pub(crate) fn text(data: &JsonValue, name: &str) -> String {
-    data.get(name)
-        .and_then(JsonValue::as_str)
-        .unwrap_or_default()
-        .to_owned()
-}
-
 fn number(json: &JsonValue, name: &str) -> f32 {
     json.get(name).and_then(JsonValue::as_f64).unwrap_or(0.0) as f32
 }
@@ -197,44 +90,6 @@ fn number(json: &JsonValue, name: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn codes_cross_as_they_are() {
-        let points = vec![
-            Point::new(1.5, 2.0),
-            Point::new(10.0, 2.5),
-            Point::new(9.0, 12.0),
-        ];
-        let code = DetectedBarcode {
-            raw_value: "https://nsh.dev".into(),
-            bytes: b"https://nsh.dev".to_vec(),
-            format: BarcodeFormat::DataMatrix,
-            bounding_box: Rect::around(&points),
-            points,
-            ..DetectedBarcode::default()
-        };
-        let ean = DetectedBarcode {
-            raw_value: "9780764544200".into(),
-            bytes: b"9780764544200".to_vec(),
-            format: BarcodeFormat::Ean13,
-            ..DetectedBarcode::default()
-        };
-        let binary = DetectedBarcode {
-            raw_value: "\0\u{ff}".into(),
-            bytes: vec![0x00, 0xff],
-            sequence: Some(Sequence::new(1, 3, 0x5a)),
-            ..DetectedBarcode::default()
-        };
-        let gs1 = DetectedBarcode {
-            raw_value: "0109501101530003".into(),
-            bytes: b"0109501101530003".to_vec(),
-            format: BarcodeFormat::Code128,
-            gs1: true,
-            ..DetectedBarcode::default()
-        };
-        let codes = vec![code, ean, binary, gs1];
-        assert_eq!(codes_of(&scan_json(&codes)), codes);
-    }
 
     #[test]
     fn a_code_without_bytes_holds_its_texts_utf8() {
@@ -274,47 +129,5 @@ mod tests {
         ] {
             assert_eq!(code(wrong.clone()), None, "{wrong}");
         }
-    }
-
-    #[test]
-    fn formats_cross_by_their_names() {
-        let formats = [
-            BarcodeFormat::QrCode,
-            BarcodeFormat::Code128,
-            BarcodeFormat::UpcE,
-        ];
-        let json = formats_json(&formats);
-        assert_eq!(json, json!(["qr_code", "code_128", "upc_e"]));
-        let mut with_unknown = json.clone();
-        with_unknown.as_array_mut().unwrap().push(json!("maxicode"));
-        assert_eq!(formats_of(Some(&with_unknown)), formats);
-        assert!(formats_of(None).is_empty());
-    }
-
-    #[test]
-    fn the_camera_ready_tells_its_torch_and_zoom() {
-        assert_eq!(ready_of(&ready_json(true, 8.0)), (true, 8.0));
-        assert_eq!(ready_of(&json!({})), (false, 1.0));
-        assert_eq!(ready_of(&json!({ "maxZoom": 0.5 })), (false, 1.0));
-    }
-
-    #[test]
-    fn facings_and_zooms_cross_by_value() {
-        for facing in [CameraFacing::Back, CameraFacing::Front] {
-            assert_eq!(facing_of(Some(&facing_json(facing))), facing);
-        }
-        assert_eq!(facing_of(None), CameraFacing::Back);
-        assert_eq!(facing_of(Some(&json!("user"))), CameraFacing::Back);
-        assert_eq!(zoom_json(2.5), json!(2.5));
-        assert_eq!(zoom_json(0.5), json!(1.0));
-        assert_eq!(zoom_json(f32::NAN), json!(1.0));
-    }
-
-    #[test]
-    fn a_region_crosses_and_none_is_the_whole() {
-        let region = Region::new(0.1, 0.25, 0.8, 0.5);
-        assert_eq!(region_of(Some(&region_json(region))), region);
-        assert_eq!(region_of(None), Region::WHOLE);
-        assert_eq!(region_of(Some(&JsonValue::Null)), Region::WHOLE);
     }
 }

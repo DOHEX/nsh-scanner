@@ -27,13 +27,31 @@ impl Rotation {
         }
     }
 
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(test)]
     pub(crate) fn clockwise(degrees: i32) -> Self {
         match degrees.rem_euclid(360) {
             90 => Self::Clockwise90,
             180 => Self::Clockwise180,
             270 => Self::Clockwise270,
             _ => Self::Upright,
+        }
+    }
+
+    pub(crate) fn from_kit(rotation: nsh_camera_kit::Rotation) -> Self {
+        match rotation {
+            nsh_camera_kit::Rotation::Clockwise90 => Self::Clockwise90,
+            nsh_camera_kit::Rotation::Clockwise180 => Self::Clockwise180,
+            nsh_camera_kit::Rotation::Clockwise270 => Self::Clockwise270,
+            _ => Self::Upright,
+        }
+    }
+
+    pub(crate) fn to_kit(self) -> nsh_camera_kit::Rotation {
+        match self {
+            Self::Upright => nsh_camera_kit::Rotation::Upright,
+            Self::Clockwise90 => nsh_camera_kit::Rotation::Clockwise90,
+            Self::Clockwise180 => nsh_camera_kit::Rotation::Clockwise180,
+            Self::Clockwise270 => nsh_camera_kit::Rotation::Clockwise270,
         }
     }
 }

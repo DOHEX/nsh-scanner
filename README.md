@@ -18,7 +18,7 @@ views, so the scanner fits your app's design instead of the other way round.
 
 ## Features
 
-- **Live camera preview** in your layout (Camera2 on Android, AVFoundation on iOS), filling the view like a photo app's
+- **Live camera preview** in your layout (via [`nsh-camera-kit`](https://github.com/DOHEX/nsh-camera-kit): Camera2 on Android, AVFoundation on iOS and macOS, V4L2/PipeWire on Linux), filling the view like a photo app's
   viewfinder.
 - **13 formats**: QR, Aztec, Data Matrix, PDF417, Code 128/39/93, Codabar, EAN-13/8, ITF, UPC-A/E. Only QR is built
   in by default; the others are [Cargo features](#formats), so an app carries only the decoders it reads.
@@ -39,9 +39,10 @@ views, so the scanner fits your app's design instead of the other way round.
 
 | Platform | What `ScannerView` does | `Scanner.available()` |
 |---|---|---|
-| Android (API 26+) | Back or front camera (Camera2) | `true` on devices with a camera |
-| iOS (15+) | Back or front wide-angle camera (AVFoundation) | `true` on iPhones and iPads; `false` in the simulator and on Mac Catalyst |
-| Desktop, web | Shows only its children; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
+| Android (API 26+) | Back or front camera (Camera2 via `nsh-camera-kit`) | `true` on devices with a camera |
+| iOS (15+) | Back or front camera (AVFoundation via `nsh-camera-kit`) | `true` on iPhones and iPads; `false` in the simulator and on Mac Catalyst |
+| macOS / Linux | Built-in or external camera (via `nsh-camera-kit`) | `true` when a camera is attached |
+| Windows, web | Shows only its children; `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM` while active | `false` |
 | `nsh test` (headless) | A fake camera that tests control ([Testing](#testing)) | `true` |
 
 ## Quick start
@@ -94,8 +95,8 @@ Your app declares nothing for the camera: `nsh` reads the crate's metadata when 
 
 | Platform | What the crate adds | What your app may do |
 |---|---|---|
-| Android | The `CAMERA` permission in the manifest, the camera features as not required, and the preview's Java classes | Nothing |
-| iOS | `NSCameraUsageDescription` in `Info.plist`, worded "The app scans codes with the camera." | Word it yourself in `nsh.json` (below); yours wins |
+| Android | The `CAMERA` permission and non-required camera features via `nsh-camera-kit`'s manifest-only AAR (no Java classes) | Nothing |
+| iOS / macOS | `NSCameraUsageDescription` (and macOS camera entitlement) via `nsh-camera-kit` | Word `NSCameraUsageDescription` yourself in `nsh.json` (below); yours wins |
 
 ```json
 {
@@ -287,9 +288,7 @@ The area is measured whenever it or the scanner's view is laid out. Its transfor
 
 ### Pausing
 
-`paused` holds a frame on screen and stops reading. The held frame is the newest one codes were read in, if that was
-in the last half second, and otherwise the newest frame. It is shown as the scanner read it, a little softer than the
-live preview. The camera stays open, so scanning resumes at once, and every code in view counts as new again.
+`paused` freezes the live preview via `nsh-camera-kit` and stops reading new frames. On pause, the scanner re-reads the newest cropped luma frame thoroughly (preferring the last frame codes were read in if within half a second) and reports every code in `onPaused`. The camera stays open, so scanning resumes at once, and every code in view counts as new again.
 
 `paused` controls what the view shows; `active` controls whether the camera runs. Set them independently, in either
 order:
@@ -407,7 +406,6 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo test --all-features
-android/build.sh --check     # the committed AAR matches android/java and android/AndroidManifest.xml
 cargo clippy --target aarch64-apple-ios -- -D warnings   # on a Mac with Xcode
 ```
 
@@ -421,11 +419,8 @@ To try the iOS camera on a device without a Mac, run the "iOS demo package" work
 artifact is the demo as an unsigned `.ipa`, which a sideloading tool (Sideloadly, AltStore) signs with your Apple ID and
 installs.
 
-NSH packages Java as jars and Android libraries (AARs), never as sources, so `android/nsh-scanner.aar` is committed:
-the classes of `android/java` and `android/AndroidManifest.xml`. After changing either, run `android/build.sh` and
-commit the AAR together with them. It needs the JDK major version
-in `android/.java-version` and the Android SDK's API 35 platform and build tools. It also checks that the Java
-native methods match the ones `src/android.rs` registers.
+Camera capture, permissions, preview surfaces, and Android manifest metadata are provided by
+[`nsh-camera-kit`](https://github.com/DOHEX/nsh-camera-kit).
 
 Design decisions are recorded in [`docs/adr`](https://github.com/DOHEX/nsh-scanner/tree/main/docs/adr).
 
