@@ -17,9 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install GTK4 development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      - uses: jdx/mise-action@v5
         with:
-          components: rustfmt, clippy
+          install_args: rust
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -41,6 +43,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Install GTK4 development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
       - uses: dtolnay/rust-toolchain@1.97
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --all-targets --locked
@@ -50,10 +54,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: jdx/mise-action@v5
         with:
-          targets: aarch64-linux-android
-          components: clippy
+          install_args: rust
+      - run: rustup target add aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
       - name: Clippy for Android
         run: |
@@ -69,10 +73,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: jdx/mise-action@v5
         with:
-          targets: aarch64-apple-ios, aarch64-apple-ios-sim
-          components: clippy
+          install_args: rust
+      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --target aarch64-apple-ios --locked --all-features -- -D warnings
       - run: cargo clippy --target aarch64-apple-ios-sim --locked --all-features -- -D warnings
@@ -85,11 +89,11 @@ jobs:
         working-directory: examples/scan-demo
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        id: rust
-      - uses: Swatinem/rust-cache@v2
-      # The nsh CLI mise.toml names.
+      - name: Install GTK4 development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
+      # Rust (rust-toolchain.toml) and the nsh CLI mise.toml names.
       - uses: jdx/mise-action@v5
+      - uses: Swatinem/rust-cache@v2
       # nsh builds the crate, its type descriptions and the headless runner
       # in the app's own target directory, which rust-cache does not see:
       # without it `nsh test` builds for about 13 minutes. A new compiler
@@ -98,8 +102,8 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: examples/scan-demo/target
-          key: demo-target-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
-          restore-keys: demo-target-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('mise.toml') }}-
+          key: demo-target-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-${{ hashFiles('Cargo.lock', 'examples/scan-demo/nsh.lock') }}
+          restore-keys: demo-target-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('mise.toml') }}-
       - run: nsh check
       - run: nsh build
       - run: nsh test

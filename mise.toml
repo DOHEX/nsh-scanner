@@ -1,6 +1,9 @@
 # The tools this repository's commands need, at the versions CI uses:
-# `mise install` here, or CI's jdx/mise-action. Rust (rust-version, the
-# stable toolchain) and the JDK (android/.java-version) are set apart.
+# `mise install` here, or CI's jdx/mise-action. Rust is read from
+# rust-toolchain.toml via idiomatic_version_file_enable_tools.
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+
 [tools]
 # The nsh CLI the demo app is checked, built and tested with: one minor
 # with nsh-core in Cargo.toml.

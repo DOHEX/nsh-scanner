@@ -40,8 +40,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - &gtk4
+        name: Install GTK4 development libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
       - &rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: jdx/mise-action@v5
+        with:
+          install_args: rust
       - uses: release-plz/action@v0.5
         with:
           command: release
@@ -60,6 +65,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - *checkout
+      - *gtk4
       - *rust
       - uses: release-plz/action@v0.5
         with:
