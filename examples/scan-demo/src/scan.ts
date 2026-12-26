@@ -29,7 +29,7 @@ export function isWebUrl(value: string) {
 }
 
 export function codeKey(code: DetectedBarcode) {
-  return `${code.format}:${code.rawValue}`;
+  return `${code.format}:${code.bytes.join(",")}`;
 }
 
 export function zoomStops(maxZoom: number) {

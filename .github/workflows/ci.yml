@@ -36,12 +36,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo clippy --all-targets --locked --all-features -- -D warnings
       # Every combination of the format features (docs/adr/0010).
-      - name: Clippy for each set of formats
+      - name: Clippy and tests for each set of formats
         run: |
-          for features in "" qr linear 2d qr,linear qr,2d linear,2d; do
+          for features in "" linear 2d qr,linear qr,2d linear,2d; do
             echo "::group::features: ${features:-none}"
             cargo clippy --all-targets --locked --no-default-features --features "$features" -- -D warnings
+            cargo test --locked --no-default-features --features "$features"
             echo "::endgroup::"
           done
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked

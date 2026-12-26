@@ -7,8 +7,8 @@ use std::{
 
 use nsh_camera_kit::{
     Authorization, Camera, CameraDevice, CameraError, CameraFacing as KitFacing, CameraSession,
-    CameraSessionConfig, CameraSessionEvent, CameraSessionState, CameraViewFit, CameraViewMirror,
-    Lens, Resolution, TorchMode, ViewPoint, ViewfinderGeometry, camera_view,
+    CameraSessionConfig, CameraSessionState, CameraViewFit, CameraViewMirror, Lens, Resolution,
+    TorchMode, ViewPoint, ViewfinderGeometry, camera_view,
 };
 use nsh_core::{
     Measurement, PressEvent,
@@ -63,7 +63,8 @@ pub struct ScannerViewProps {
     /// false): while the app shows what was read, or asks which of the
     /// codes the user means. It holds the newest frame codes were read in,
     /// if they were read in the last half second (the frame the app most
-    /// likely paused for), else the newest frame. `onPaused` then
+    /// likely paused for), else the newest frame from the same camera.
+    /// The latest value applies when an interruption ends. `onPaused` then
     /// tells the codes in it. The camera stays open, so it goes on at
     /// once; then every code in view is reported again, the ones the app
     /// paused for too.
@@ -211,7 +212,8 @@ pub enum ScannerViewEvent {
         max_zoom: f32,
     },
     /// Once per pause, the codes read in the held frame, placed in the
-    /// view. A linear code needs two different scan lines to agree on its
+    /// view. Codes with the same format and bytes appear once, at the first
+    /// detection's position. A linear code needs two different scan lines to agree on its
     /// format and bytes. A 2D code needs one read. The list is empty if
     /// no codes qualify or the view had no frame to hold.
     #[non_exhaustive]
@@ -297,19 +299,49 @@ struct FrameContext {
     geometry: Option<ViewfinderGeometry>,
 }
 
-#[derive(Clone, Copy)]
-struct ReadyCapabilities {
-    torch: bool,
-    max_zoom: f32,
-}
-
-#[derive(Default)]
-struct ScannerState {
-    generation: u64,
-    ready_pending: Option<ReadyCapabilities>,
-    paused: bool,
-    failed: bool,
-    was_background: bool,
+fn follow_pause(
+    session: CameraSession,
+    paused: Prop<bool>,
+    cx: Scope<ScannerViewEvent>,
+    device: &CameraDevice,
+) {
+    let owner = Owner::current();
+    let changing = stored(false);
+    let interrupted = signal(session.state() == CameraSessionState::Interrupted);
+    let interruptions = session.on_interrupted(move |event| interrupted.set(event.interrupted));
+    cleanup(move || drop(interruptions));
+    let ready = stored(Some(ScannerViewEvent::Ready {
+        torch: device.has_torch,
+        max_zoom: device.max_zoom.max(1.0) as f32,
+    }));
+    effect(move || {
+        let _ = paused.get();
+        if interrupted.get() || changing.replace(true) {
+            return;
+        }
+        let session = session.clone();
+        owner.run(move || {
+            spawn(async move {
+                loop {
+                    let result = match (paused.get_untracked(), session.state()) {
+                        (true, CameraSessionState::Running) => session.pause().await,
+                        (false, CameraSessionState::Paused) => session.resume().await,
+                        (false, CameraSessionState::Running) => {
+                            if let Some(event) = ready.replace(None) {
+                                cx.emit(event);
+                            }
+                            break;
+                        }
+                        _ => break,
+                    };
+                    if result.is_err() {
+                        break;
+                    }
+                }
+                changing.replace(false);
+            });
+        });
+    });
 }
 
 fn pick_device(devices: &[CameraDevice], facing: CameraFacing) -> Option<&CameraDevice> {
@@ -333,6 +365,58 @@ fn pick_device(devices: &[CameraDevice], facing: CameraFacing) -> Option<&Camera
         .find(|device| device.is_default && device.lens == Lens::MultiCam)
         .or_else(|| matching.iter().copied().find(|device| device.is_default))
         .or_else(|| matching.first().copied())
+}
+
+async fn scanner_device(facing: CameraFacing) -> Result<CameraDevice, ScannerViewEvent> {
+    let unavailable = || ScannerViewEvent::Error {
+        code: UNAVAILABLE.into(),
+        message: "there is no camera to scan with here".into(),
+    };
+    if !Camera::available().await {
+        return Err(unavailable());
+    }
+    let mut auth = Camera::authorization().await;
+    if auth == Authorization::NotDetermined {
+        auth = Camera::request_authorization().await;
+    }
+    match auth {
+        Authorization::Granted => {}
+        Authorization::Unavailable => return Err(unavailable()),
+        Authorization::Undeclared => {
+            return Err(ScannerViewEvent::Error {
+                code: UNDECLARED.into(),
+                message: "the app does not declare the camera's permission".into(),
+            });
+        }
+        _ => {
+            return Err(ScannerViewEvent::Error {
+                code: DENIED.into(),
+                message: "the user does not let the app use the camera".into(),
+            });
+        }
+    }
+    pick_device(&Camera::devices().await, facing)
+        .cloned()
+        .ok_or_else(|| ScannerViewEvent::Error {
+            code: UNAVAILABLE.into(),
+            message: format!("this device has no {} camera", facing.name()),
+        })
+}
+
+async fn start_camera(session: &CameraSession, device: &CameraDevice) -> Result<(), CameraError> {
+    let config = CameraSessionConfig::new()
+        .with_device_id(device.id.clone())
+        .with_target_resolution(Resolution::new(1280, 720))
+        .with_pause_in_background(true);
+    match session.state() {
+        CameraSessionState::Running | CameraSessionState::Paused => {
+            return session.configure(config).await;
+        }
+        CameraSessionState::Idle => {}
+        _ => session.stop().await?,
+    }
+    session.configure(config).await?;
+    session.start().await
 }
 
 fn map_error(error: &CameraError) -> ScannerViewEvent {
@@ -403,8 +487,8 @@ fn kit_camera(
     );
     let queue = Arc::new(Mutex::new(ReportQueue::default()));
     let frame_ctx = Arc::new(Mutex::new(FrameContext::default()));
-    let state = stored(ScannerState::default());
-    let retry = signal(0u64);
+    let generation = stored(0_u64);
+    let foreground = signal(true);
 
     let report_queue = queue.clone();
     let pipeline = match Pipeline::start(move |report| match report {
@@ -431,47 +515,10 @@ fn kit_camera(
     };
 
     let feeder = pipeline.feeder();
-    let frame_feeder = feeder.clone();
-    let frame_ctx_cb = frame_ctx.clone();
-    let frame_subscription = session.on_frame(move |frame| {
-        let (view_size, mirrored) = {
-            let guard = frame_ctx_cb.lock().unwrap_or_else(|e| e.into_inner());
-            (guard.view_size, guard.mirrored)
-        };
-        frame_feeder.offer_camera_frame(frame, view_size, mirrored);
-    });
-
-    let event_sub = session.on_event(move |event| {
-        if let CameraSessionEvent::Error(error) = event {
-            state.with(|s| s.failed = true);
-            cx.emit(ScannerViewEvent::Error {
-                code: error.code,
-                message: error.message,
-            });
-        }
-    });
-
-    effect(move || {
-        let current = lifecycle();
-        match current {
-            Lifecycle::Background => {
-                state.with(|s| s.was_background = true);
-            }
-            Lifecycle::Active => {
-                let should_retry = state.with(|s| {
-                    if s.was_background {
-                        s.was_background = false;
-                        s.failed
-                    } else {
-                        false
-                    }
-                });
-                if should_retry {
-                    retry.update(|n| *n = n.wrapping_add(1));
-                }
-            }
-            Lifecycle::Inactive => {}
-        }
+    effect(move || match lifecycle() {
+        Lifecycle::Background => foreground.set(false),
+        Lifecycle::Active => foreground.set(true),
+        Lifecycle::Inactive => {}
     });
 
     let drain_queue = queue.clone();
@@ -486,8 +533,6 @@ fn kit_camera(
         let queue = queue.clone();
         let pipeline = pipeline.clone();
         cleanup(move || {
-            drop(frame_subscription);
-            drop(event_sub);
             ReportQueue::close(&queue);
             drop(pipeline);
             spawn(async move {
@@ -523,124 +568,71 @@ fn kit_camera(
         let pipeline = pipeline.clone();
         let frame_ctx = frame_ctx.clone();
         effect(move || {
-            let want_active = active.get();
+            let want_active = active.get() && foreground.get();
             let want_facing = facing.get();
-            let _ = retry.get();
-            let generation = state.with(|s| {
-                s.generation = s.generation.wrapping_add(1);
-                s.generation
+            let run = generation.with(|n| {
+                *n = n.wrapping_add(1);
+                *n
             });
             let session = session.clone();
+            if !want_active {
+                pipeline.reset(None);
+                spawn(async move {
+                    let _ = session.stop().await;
+                });
+                return;
+            }
+
+            let failed = stored(false);
+            let current = move || generation.get() == run && !failed.get();
+            let fail = move |event| {
+                if current() {
+                    failed.replace(true);
+                    cx.emit(event);
+                }
+            };
+            let errors = session.on_error(move |error| {
+                fail(ScannerViewEvent::Error {
+                    code: error.code,
+                    message: error.message,
+                });
+            });
+            cleanup(move || drop(errors));
+
             let pipeline = pipeline.clone();
             let frame_ctx = frame_ctx.clone();
             spawn(async move {
-                if !want_active {
-                    state.with(|s| s.failed = false);
-                    pipeline.reset();
-                    let _ = session.stop().await;
+                let selected = scanner_device(want_facing).await;
+                if !current() {
                     return;
                 }
-                if !Camera::available().await {
-                    if state.with(|s| s.generation == generation) {
-                        state.with(|s| s.failed = true);
-                        cx.emit(ScannerViewEvent::Error {
-                            code: UNAVAILABLE.into(),
-                            message: "there is no camera to scan with here".into(),
-                        });
-                    }
-                    return;
-                }
-                let mut auth = Camera::authorization().await;
-                if auth == Authorization::NotDetermined {
-                    auth = Camera::request_authorization().await;
-                }
-                if !state.with(|s| s.generation == generation) {
-                    return;
-                }
-                match auth {
-                    Authorization::Granted => {}
-                    Authorization::Undeclared => {
-                        state.with(|s| s.failed = true);
-                        cx.emit(ScannerViewEvent::Error {
-                            code: UNDECLARED.into(),
-                            message: "the app does not declare the camera's permission".into(),
-                        });
+                let device = match selected {
+                    Ok(device) => device,
+                    Err(event) => {
+                        let _ = session.stop().await;
+                        fail(event);
                         return;
                     }
-                    Authorization::Unavailable => {
-                        state.with(|s| s.failed = true);
-                        cx.emit(ScannerViewEvent::Error {
-                            code: UNAVAILABLE.into(),
-                            message: "there is no camera to scan with here".into(),
-                        });
-                        return;
-                    }
-                    _ => {
-                        state.with(|s| s.failed = true);
-                        cx.emit(ScannerViewEvent::Error {
-                            code: DENIED.into(),
-                            message: "the user does not let the app use the camera".into(),
-                        });
-                        return;
-                    }
-                }
-                let devices = Camera::devices().await;
-                if !state.with(|s| s.generation == generation) {
-                    return;
-                }
-                let Some(device) = pick_device(&devices, want_facing).cloned() else {
-                    state.with(|s| s.failed = true);
-                    let _ = session.stop().await;
-                    cx.emit(ScannerViewEvent::Error {
-                        code: UNAVAILABLE.into(),
-                        message: format!("this device has no {} camera", want_facing.name()),
-                    });
-                    return;
                 };
+                pipeline.reset(Some(&device.id));
+                if let Err(error) = start_camera(&session, &device).await {
+                    fail(map_error(&error));
+                    return;
+                }
+                if !current() {
+                    return;
+                }
                 frame_ctx.lock().unwrap_or_else(|e| e.into_inner()).mirrored =
                     CameraViewMirror::Auto.resolve(Some(device.facing));
-                let config = CameraSessionConfig::new()
-                    .with_device_id(device.id.clone())
-                    .with_target_resolution(Resolution::new(1280, 720))
-                    .with_pause_in_background(true);
-                pipeline.reset();
-                let outcome = match session.state() {
-                    CameraSessionState::Idle => match session.configure(config).await {
-                        Ok(()) => session.start().await,
-                        Err(err) => Err(err),
-                    },
-                    CameraSessionState::Running | CameraSessionState::Paused => {
-                        session.configure(config).await
-                    }
-                    CameraSessionState::Interrupted | CameraSessionState::Starting => {
-                        let _ = session.stop().await;
-                        match session.configure(config).await {
-                            Ok(()) => session.start().await,
-                            Err(err) => Err(err),
-                        }
-                    }
-                    CameraSessionState::Closed => return,
-                    _ => {
-                        let _ = session.stop().await;
-                        match session.configure(config).await {
-                            Ok(()) => session.start().await,
-                            Err(err) => Err(err),
-                        }
-                    }
-                };
-                if !state.with(|s| s.generation == generation) {
-                    return;
-                }
-                if let Err(error) = outcome {
-                    state.with(|s| s.failed = true);
-                    cx.emit(map_error(&error));
-                    return;
-                }
-                state.with(|s| s.failed = false);
-                let want_paused = paused.get_untracked();
-                if want_paused && session.state() == CameraSessionState::Running {
-                    let _ = session.pause().await;
-                }
+                let feeder = pipeline.feeder();
+                let frames = session.on_frame(move |frame| {
+                    let (view_size, mirrored) = {
+                        let guard = frame_ctx.lock().unwrap_or_else(|e| e.into_inner());
+                        (guard.view_size, guard.mirrored)
+                    };
+                    feeder.offer_camera_frame(frame, view_size, mirrored);
+                });
+                cleanup(move || drop(frames));
                 apply_controls(
                     &session,
                     &device,
@@ -648,70 +640,16 @@ fn kit_camera(
                     zoom.get_untracked(),
                 )
                 .await;
-                if !state.with(|s| s.generation == generation) {
-                    return;
-                }
-                let caps = ReadyCapabilities {
-                    torch: device.has_torch,
-                    max_zoom: device.max_zoom.max(1.0) as f32,
-                };
-                let emit_now = state.with(|s| {
-                    if s.paused {
-                        s.ready_pending = Some(caps);
-                        false
-                    } else {
-                        s.ready_pending = None;
-                        true
-                    }
-                });
-                if emit_now {
-                    cx.emit(ScannerViewEvent::Ready {
-                        torch: caps.torch,
-                        max_zoom: caps.max_zoom,
-                    });
+                if current() {
+                    follow_pause(session, paused, cx, &device);
                 }
             });
         });
     }
 
-    {
-        let session = session.clone();
-        let pipeline = pipeline.clone();
-        effect(move || {
-            let want_paused = paused.get();
-            let changed = state.with(|s| {
-                if s.paused == want_paused {
-                    false
-                } else {
-                    s.paused = want_paused;
-                    true
-                }
-            });
-            if !changed {
-                return;
-            }
-            pipeline.pause(want_paused);
-            let session = session.clone();
-            spawn(async move {
-                if want_paused {
-                    if session.state() == CameraSessionState::Running {
-                        let _ = session.pause().await;
-                    }
-                } else {
-                    if session.state() == CameraSessionState::Paused {
-                        let _ = session.resume().await;
-                    }
-                    let pending = state.with(|s| s.ready_pending.take());
-                    if let Some(caps) = pending {
-                        cx.emit(ScannerViewEvent::Ready {
-                            torch: caps.torch,
-                            max_zoom: caps.max_zoom,
-                        });
-                    }
-                }
-            });
-        });
-    }
+    effect(move || {
+        pipeline.pause(paused.get());
+    });
 
     {
         let session = session.clone();

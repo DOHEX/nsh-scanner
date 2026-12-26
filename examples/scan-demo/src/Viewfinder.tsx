@@ -38,7 +38,7 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
   const zoom = signal(1);
   const zooms = signal([1]);
   const front = signal(false);
-  const hasFront = signal(true);
+  const canSwitch = signal(true);
   const sheetOpen = signal(false);
   const held = signal(false);
   let read: DetectedBarcode[] = [];
@@ -173,20 +173,26 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
     ready.set(true);
   };
 
+  const cancelPendingScan = () => {
+    clearTimeout(settle);
+    settle = undefined;
+    read = [];
+  };
+
   const flip = () => {
+    cancelPendingScan();
     light.set(false);
     front.set(!front());
   };
 
   const onError = (event: { code: string }) => {
-    clearTimeout(settle);
-    settle = undefined;
-    if (event.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" && front()) {
-      front.set(false);
-      hasFront.set(false);
-      toast("This device has no front camera", "failed");
+    if (event.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" && canSwitch() && (!ready() || front())) {
+      canSwitch.set(false);
+      if (front()) toast("This device has no front camera", "failed");
+      flip();
       return;
     }
+    cancelPendingScan();
     if (event.code === "EACCES") props.onDenied();
     else if (event.code === "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM") props.onUnavailable();
     else problem.set(event.code === "EBUSY" ? "busy" : "failed");
@@ -242,7 +248,7 @@ export function Viewfinder(props: { onDenied: () => void; onUnavailable: () => v
           zooms={zooms()}
           zoom={zoom()}
           onZoom={(next) => zoom.set(next)}
-          front={hasFront() ? front() : null}
+          front={canSwitch() ? front() : null}
           onFlip={flip}
         />
       </If>

@@ -171,8 +171,10 @@ on the sides where the element is narrower.
 | `onPausedLayout` | `{ codes }` | While paused, the view rotated or resized: the same codes at their new places. Not sent if `onPaused` had none. |
 | `onError` | `{ code, message }` | The camera did not start, or stopped. Branch on `code`; `message` is for people and may change. |
 
-A camera start is `active` turning true, the app returning from the background, or a restart after an error. A
-camera that starts while paused sends `onReady` when the pause ends.
+Turning on `active`, returning from the background, switching cameras and restarting after an error each
+start a new scan. Each successful start sends one `onReady` and treats every code as new, even on a quick
+return. A camera that starts while paused sends `onReady` when the pause ends. A failed start sends one
+`onError`.
 
 **Error codes**
 
@@ -262,7 +264,8 @@ const front = signal(false);
 - **The front camera** shows a mirror image, as a selfie camera does. Codes are still read the right way round, and
   their `boundingBox` and `points` are where the mirror image shows them, so highlights line up. A device without a
   front camera sends `onError` with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`; setting `facing` back to `"back"` starts
-  the back camera.
+  the back camera. On a device with only a front camera, use `facing="front"`. The demo tries the front
+  camera once if the back camera is unavailable at startup.
 - **Tap to focus** holds the focus (and exposure, where the camera can) on the tapped spot for 4 seconds, then the
   camera focuses on its own again. Taps do nothing while paused, or on a camera that cannot focus on a spot.
 
@@ -306,8 +309,10 @@ In Rust, use `DecoderOptions::default().with_formats([BarcodeFormat::Code39]).wi
 ### Pausing
 
 `paused` freezes the live preview via `nsh-camera-kit` and stops reading new frames. The scanner reads the newest
-cropped frame thoroughly, preferring the last frame it found codes in if that was within half a second. The camera
-stays open, so scanning resumes at once and every code in view counts as new again.
+cropped frame thoroughly, preferring the last frame it found codes in on the same camera within half a second.
+Switching cameras clears that history for future pauses. The camera stays open, so scanning resumes at once and
+every code in view counts as new again. If `paused` changes while the camera is busy or interrupted, the most recent
+value applies when the camera can act on it.
 
 `onPaused` includes a linear code only when two different scan lines in that frame agree on its format and bytes.
 If the first two disagree, the scanner tries a third. This reduces false positives, but a damaged code readable
@@ -329,7 +334,8 @@ These are the current limits, not promises; later releases may read more.
 
 - Each frame reads at most one linear code (EAN, UPC, Code 128 and the like) and four 2D codes (QR, Aztec,
   Data Matrix, PDF417).
-- A code with the same format and bytes in view twice is reported once.
+- A code with the same format and bytes in view twice is reported once. This also applies to `onPaused`
+  and `onPausedLayout`, which keep the first detection's position.
 - A code counts as new again after one second out of view.
 - `onScan` reports a linear code once two frames in a row read it, a 2D code at once. Stripes such as wood grain
   or fabric can look like a short linear code in one frame.
@@ -371,11 +377,11 @@ await app.waitFor("https://nsh.dev");
 | Method | Args | |
 |---|---|---|
 | `show` | `[codes]` | What the camera sees from now on (`[]` for nothing). Running, unpaused views send `onScan` for codes they hadn't seen, if in their `formats`. A code is `{ rawValue }`, optionally with `format` (default `"qr_code"`), `bytes` (a `Uint8Array` or an array of numbers; default the UTF-8 of `rawValue`), `gs1` (default `false`), `sequence`, and `boundingBox` and `points` in view points; without a place it sits in the middle of the part read. |
-| `layout` | `[codes]` | Paused views rotated: `onPausedLayout` with these codes, as given. Fails if no paused view holds codes. |
+| `layout` | `[codes]` | Paused views rotated. Sends `onPausedLayout` with the first detection of each format and byte sequence. Fails if no paused view holds codes. |
 | `fail` | `[code, message?]` | Running cameras stop with `onError`. They restart when `active` turns true again or the app returns from the background. Fails if no camera runs. |
 | `access` | `[access]` | What `Scanner.access()` returns from now on (`"granted"` at first). A view starting while `"denied"` reports `EACCES`; while `"unavailable"`, `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, and `available()` is false; while `"undeclared"`, `ERR_PERMISSION_UNDECLARED`. |
 | `answer` | `[access]` | What the user answers when asked (`"granted"` at first), by `requestAccess()` or by a view starting while `"notDetermined"`. |
-| `device` | `[{ torch?, maxZoom?, front? }]` | What the camera can do from its next start: whether the back camera has a torch (`true` at first), how far it zooms (`4`), whether there is a front camera (`true`). `onReady` tells the view's. |
+| `device` | `[{ torch?, maxZoom?, back?, front? }]` | From the next start, whether the back camera has a torch (`true` at first), how far it zooms (`4`), and whether the device has a back camera and a front camera (both `true`). |
 | `views` | `[]` | Each `ScannerView`, in creation order: `{ running, paused, formats, torch, zoom, facing, tapToFocus }`. `torch` is whether the light is on: asked for, running, on the back camera, which has one. `zoom` is as the camera uses it, within its `maxZoom`. |
 
 The fake's `show` and `layout` take already decoded values. For a Full ASCII label that reads `12ab`, supply

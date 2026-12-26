@@ -8,7 +8,7 @@ use std::{
 use nsh_camera_kit::{CameraViewFit, Frame as CameraFrame, FrameRect, ViewfinderGeometry};
 
 use crate::{
-    decode::{Decoder, DecoderOptions, DetectedBarcode, Effort},
+    decode::{Decoder, DecoderOptions, DetectedBarcode, Effort, distinct_codes},
     format::BarcodeFormat,
     geometry::{Region, Window, project_scan_area, project_upright_point, turned},
     image::{LumaImage, Rotation},
@@ -41,15 +41,11 @@ struct Shot {
     stored: (u32, u32),
     rotation: Rotation,
     geometry: ViewfinderGeometry,
-}
-
-struct Frame {
-    shot: Shot,
     session: u64,
 }
 
 enum Job {
-    Read(Frame),
+    Read(Shot),
     Hold { shot: Option<Shot>, pause: u64 },
     Place,
 }
@@ -107,6 +103,8 @@ struct State {
     pending: Option<Job>,
     spare: Vec<Vec<u8>>,
     spare_luma: Vec<Vec<u8>>,
+    device_id: String,
+    device_since: u64,
     last_read: Option<(Shot, Instant)>,
     last: Option<Shot>,
     session: u64,
@@ -124,7 +122,7 @@ impl State {
 
     fn drop_pending(&mut self) {
         match self.pending.take() {
-            Some(Job::Read(frame)) => self.recycle(frame.shot),
+            Some(Job::Read(frame)) => self.recycle(frame),
             Some(Job::Hold {
                 shot: Some(shot), ..
             }) => self.put_back(shot),
@@ -170,7 +168,7 @@ impl State {
     }
 
     fn put_back(&mut self, shot: Shot) {
-        if self.last.is_none() && self.last_read.is_none() {
+        if shot.session >= self.device_since && self.last.is_none() && self.last_read.is_none() {
             self.last = Some(shot);
         } else {
             self.recycle(shot);
@@ -223,10 +221,17 @@ impl Pipeline {
         }
     }
 
-    pub(crate) fn reset(&self) {
+    pub(crate) fn reset(&self, device_id: Option<&str>) {
         let mut state = self.shared.state();
         state.session += 1;
         state.drop_read();
+        if let Some(id) = device_id
+            && state.device_id != id
+        {
+            state.forget_shots();
+            state.device_since = state.session;
+            id.clone_into(&mut state.device_id);
+        }
     }
 
     pub(crate) fn pause(&self, paused: bool) -> u64 {
@@ -350,6 +355,7 @@ impl Feeder {
         };
         window.copy(image, &mut pixels);
         let shot = Shot {
+            session,
             pixels,
             window,
             stored: (image.width(), image.height()),
@@ -365,7 +371,7 @@ impl Feeder {
             return true;
         }
         state.drop_pending();
-        state.pending = Some(Job::Read(Frame { shot, session }));
+        state.pending = Some(Job::Read(shot));
         shared.wake.notify_one();
         true
     }
@@ -391,30 +397,25 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report)) {
         match job {
             Job::Read(frame) => {
                 work.clear();
-                work.extend_from_slice(&frame.shot.pixels);
-                let codes = decoder.read(
-                    (version, Effort::Fast),
-                    config,
-                    &mut work,
-                    frame.shot.window,
-                );
+                work.extend_from_slice(&frame.pixels);
+                let codes = decoder.read((version, Effort::Fast), config, &mut work, frame.window);
                 let now = Instant::now();
                 let read_in = !codes.is_empty();
                 let fresh = seen.fresh(frame.session, codes, now);
-                let geometry = frame.shot.geometry;
+                let geometry = frame.geometry;
                 {
                     let mut state = shared.state();
                     if state.stopped {
                         return;
                     }
                     if state.session != frame.session {
-                        state.recycle(frame.shot);
+                        state.recycle(frame);
                         continue;
                     }
                     if read_in {
-                        state.read_in(frame.shot, now);
+                        state.read_in(frame, now);
                     } else {
-                        state.newest(frame.shot);
+                        state.newest(frame);
                     }
                 }
                 if !fresh.is_empty() {
@@ -436,8 +437,12 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report)) {
                 }
                 work.clear();
                 work.extend_from_slice(&shot.pixels);
-                let codes =
-                    decoder.read((version, Effort::Thorough), config, &mut work, shot.window);
+                let codes = distinct_codes(decoder.read(
+                    (version, Effort::Thorough),
+                    config,
+                    &mut work,
+                    shot.window,
+                ));
                 let geometry = shot.geometry;
                 let read_as = Shown {
                     rotation: shot.rotation,
@@ -552,7 +557,7 @@ impl Seen {
         codes
             .into_iter()
             .filter(|code| {
-                let key = (code.format, code.bytes.clone());
+                let key = code.key();
                 if let Some(at) = self.last.get_mut(&key) {
                     *at = now;
                     return false;
@@ -570,9 +575,11 @@ impl Seen {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "qr")]
     use std::sync::mpsc;
 
     use super::*;
+    #[cfg(feature = "qr")]
     use crate::geometry::Point;
 
     fn code(value: &str) -> DetectedBarcode {
@@ -657,6 +664,7 @@ mod tests {
         assert_eq!(values(&seen.fresh(1, vec![code("a")], now)), ["a"]);
     }
 
+    #[cfg(feature = "qr")]
     fn photo() -> (image::GrayImage, String) {
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zxing/qrcode-5");
@@ -666,6 +674,7 @@ mod tests {
         )
     }
 
+    #[cfg(feature = "qr")]
     fn near(codes: &[DetectedBarcode], wanted: &[DetectedBarcode]) {
         assert_eq!(values(codes), values(wanted));
         for (code, wanted) in codes.iter().zip(wanted) {
@@ -681,6 +690,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "qr")]
     #[test]
     fn a_paused_view_that_turns_tells_its_codes_placed_anew() {
         let (photo, text) = photo();
@@ -733,6 +743,7 @@ mod tests {
         quiet();
     }
 
+    #[cfg(feature = "qr")]
     #[test]
     fn a_mirrored_view_places_codes_where_its_mirror_image_shows_them() {
         let (photo, text) = photo();

@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use image::{GrayImage, imageops};
+#[cfg(any(feature = "qr", feature = "linear"))]
+use nsh_scanner::Rotation;
 use nsh_scanner::{
     BarcodeFormat, Decoder, DecoderOptions, DetectedBarcode, Effort, ImageError, LumaImage, Point,
-    Region, Rotation, Sequence,
+    Region, Sequence,
 };
 
 struct Photo {
@@ -80,6 +82,11 @@ fn read_at_least(sets: &[(&str, BarcodeFormat, Effort, usize)]) {
 
 #[test]
 fn photos_of_qr_codes_read_as_their_text() {
+    if !cfg!(feature = "qr") {
+        assert!(!BarcodeFormat::QrCode.is_enabled());
+        assert_eq!(reads("qrcode-5", BarcodeFormat::QrCode, Effort::Fast), 0);
+        return;
+    }
     read_at_least(&[
         ("qrcode-4", BarcodeFormat::QrCode, Effort::Thorough, 36),
         ("qrcode-4", BarcodeFormat::QrCode, Effort::Fast, 36),
@@ -99,6 +106,7 @@ fn photos_of_linear_codes_read_as_their_text() {
     ]);
 }
 
+#[cfg(any(feature = "qr", feature = "linear"))]
 fn stored(upright: &GrayImage, rotation: Rotation) -> GrayImage {
     match rotation {
         Rotation::Upright => upright.clone(),
@@ -109,6 +117,7 @@ fn stored(upright: &GrayImage, rotation: Rotation) -> GrayImage {
     }
 }
 
+#[cfg(any(feature = "qr", feature = "linear"))]
 fn decode_stored(
     decoder: &mut Decoder,
     upright: &GrayImage,
@@ -121,6 +130,7 @@ fn decode_stored(
     decoder.decode(&image)
 }
 
+#[cfg(feature = "qr")]
 const ROTATIONS: [Rotation; 4] = [
     Rotation::Upright,
     Rotation::Clockwise90,
@@ -128,6 +138,7 @@ const ROTATIONS: [Rotation; 4] = [
     Rotation::Clockwise270,
 ];
 
+#[cfg(feature = "qr")]
 #[test]
 fn a_frame_stored_in_any_rotation_reads_as_the_upright_image() {
     let photo = photo("qrcode-5", "01.png");
@@ -162,6 +173,7 @@ fn a_linear_code_reads_quickly_only_once_the_frame_is_upright() {
     );
 }
 
+#[cfg(feature = "qr")]
 #[test]
 fn a_region_reads_only_its_pixels_and_places_codes_in_the_whole_image() {
     let photo = photo("qrcode-5", "01.png");
@@ -200,6 +212,7 @@ fn a_region_reads_only_its_pixels_and_places_codes_in_the_whole_image() {
     );
 }
 
+#[cfg(feature = "qr")]
 #[test]
 fn rows_with_padding_read_as_packed_rows() {
     let photo = photo("qrcode-5", "01.png");
@@ -224,6 +237,7 @@ fn rows_with_padding_read_as_packed_rows() {
     }
 }
 
+#[cfg(feature = "qr")]
 fn side_by_side(a: &GrayImage, b: &GrayImage) -> GrayImage {
     let mut frame = GrayImage::from_pixel(
         a.width() + b.width() + 120,
@@ -235,6 +249,7 @@ fn side_by_side(a: &GrayImage, b: &GrayImage) -> GrayImage {
     frame
 }
 
+#[cfg(any(feature = "qr", feature = "linear"))]
 fn texts(codes: &[DetectedBarcode]) -> Vec<&str> {
     let mut texts: Vec<&str> = codes.iter().map(|c| c.raw_value.as_str()).collect();
     texts.sort();
@@ -242,7 +257,7 @@ fn texts(codes: &[DetectedBarcode]) -> Vec<&str> {
 }
 
 #[test]
-#[cfg(feature = "linear")]
+#[cfg(all(feature = "qr", feature = "linear"))]
 fn a_frame_with_a_2d_and_a_linear_code_reads_both() {
     let (qr, ean) = (photo("qrcode-5", "01.png"), photo("ean13-3", "01.png"));
     let frame = side_by_side(&qr.pixels, &ean.pixels);
@@ -258,6 +273,7 @@ fn a_frame_with_a_2d_and_a_linear_code_reads_both() {
     }
 }
 
+#[cfg(feature = "qr")]
 #[test]
 fn a_frame_with_two_qr_codes_reads_both() {
     let (a, b) = (photo("qrcode-5", "01.png"), photo("qrcode-5", "16.png"));
@@ -493,6 +509,7 @@ fn a_code_reads_as_the_bytes_it_holds() {
     }
 }
 
+#[cfg(feature = "qr")]
 #[test]
 fn a_qr_code_only_rxings_older_reader_reads_is_not_read() {
     let photo = photo("qrcode-4", "09.png");
@@ -564,7 +581,7 @@ fn try_decode_reads_as_decode_does() {
     let image = LumaImage::new(pixels.as_raw(), pixels.width(), pixels.height()).unwrap();
     let mut decoder = Decoder::new(DecoderOptions::default());
     let tried = decoder.try_decode(&image).unwrap();
-    assert_eq!(tried.len(), 1);
+    assert_eq!(tried.len(), usize::from(cfg!(feature = "qr")));
     assert_eq!(tried, decoder.decode(&image));
 
     let blank = vec![128u8; 64 * 64];

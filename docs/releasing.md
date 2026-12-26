@@ -38,10 +38,11 @@ look at before merging.
 
 ## What the crate contains
 
-`include` in `Cargo.toml` names the files: the Rust sources, the Java sources
-and `android/nsh-scanner.aar` (the classes and manifest NSH puts in an app, ADR 0007 and 0013), the
-README, CHANGELOG and LICENSE. CI's `cargo package --locked` builds the crate
-from them; `cargo package --list` shows them.
+`include` in `Cargo.toml` lists the Rust sources, `nsh.json`, README, CHANGELOG
+and LICENSE. NSH picks up the Android manifest and platform camera backends
+from `nsh-camera-kit` ([ADR 0023](adr/0023-camera-capture-via-nsh-camera-kit.md)).
+CI runs `cargo package --locked` to build the packaged crate. Use
+`cargo package --list` to inspect its contents.
 
 ## Set up once
 

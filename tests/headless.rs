@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use nsh_camera_kit::{
     Authorization, CameraDevice, CameraError, CameraErrorKind, CameraFacing as KitFacing,
-    CameraFormat, FakeCamera, Frame as CameraFrame, Lens, PixelFormat, Plane, Rotation as KitRot,
-    TorchMode,
+    CameraFormat, FakeCamera, InterruptionReason, Lens,
 };
+#[cfg(feature = "qr")]
+use nsh_camera_kit::{Frame as CameraFrame, PixelFormat, Plane, Rotation as KitRot, TorchMode};
 use nsh_core::{
     MountBatch, MountItem,
     element::{Root, declarations},
@@ -17,6 +18,7 @@ use nsh_scanner::{
 };
 use nsh_testing::Headless;
 
+#[cfg(feature = "qr")]
 const QR_URL: &str =
     "https://github.com/DOHEX/nsh-scanner/blob/main/README.md#scannerview-points-order";
 const PORTRAIT: (f32, f32) = (400.0, 800.0);
@@ -25,15 +27,18 @@ fn size((width, height): (f32, f32)) -> Size<Points> {
     Size::new(px(width), px(height))
 }
 
+#[cfg(feature = "qr")]
 fn fixture(name: &str) -> image::GrayImage {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     image::open(dir.join(name)).unwrap().to_luma8()
 }
 
+#[cfg(feature = "qr")]
 fn qr_fixture() -> image::GrayImage {
     fixture("generated/qr_code.png")
 }
 
+#[cfg(feature = "qr")]
 fn qr_luma_frame(width: u32, height: u32, offset_x: u32, offset_y: u32) -> Vec<u8> {
     let qr = qr_fixture();
     let mut canvas = vec![255u8; (width * height) as usize];
@@ -49,6 +54,7 @@ fn qr_luma_frame(width: u32, height: u32, offset_x: u32, offset_y: u32) -> Vec<u
     canvas
 }
 
+#[cfg(feature = "qr")]
 fn yuv420_chroma(width: u32, height: u32) -> (Vec<u8>, Vec<u8>) {
     let chroma_w = width.div_ceil(2) as usize;
     let chroma_h = height.div_ceil(2) as usize;
@@ -58,6 +64,7 @@ fn yuv420_chroma(width: u32, height: u32) -> (Vec<u8>, Vec<u8>) {
     )
 }
 
+#[cfg(feature = "qr")]
 fn push_frame(
     fake: &FakeCamera,
     device_id: &str,
@@ -113,6 +120,13 @@ fn ScanHarness() -> impl IntoElement {
     let zoom = signal(1.0f32);
     let facing = signal(CameraFacing::Back);
     let framed = signal(true);
+    let events = signal(String::from("events"));
+    let note = move |name: &str| {
+        events.update(|log| {
+            log.push(' ');
+            log.push_str(name);
+        })
+    };
     let ready_info = signal(String::from("pending"));
     let last_scan = signal(String::from("none"));
     let last_paused = signal(String::from("none"));
@@ -137,6 +151,7 @@ fn ScanHarness() -> impl IntoElement {
                     || scan_area().w(px(300.0)).h(px(300.0)).mask_class("bg-black"),
                 ))
                 .on_ready(move |event: &ScannerViewEvent| {
+                    note("ready");
                     if let ScannerViewEvent::Ready {
                         torch: has_torch,
                         max_zoom,
@@ -147,6 +162,7 @@ fn ScanHarness() -> impl IntoElement {
                     }
                 })
                 .on_scan(move |event: &ScannerViewEvent| {
+                    note("scan");
                     if let ScannerViewEvent::Scan { codes, .. } = event
                         && let Some(code) = codes.first()
                     {
@@ -156,11 +172,13 @@ fn ScanHarness() -> impl IntoElement {
                     }
                 })
                 .on_paused(move |event: &ScannerViewEvent| {
+                    note("paused");
                     if let ScannerViewEvent::Paused { codes, .. } = event {
                         last_paused.set(format!("paused:{}", codes.len()));
                     }
                 })
                 .on_paused_layout(move |event: &ScannerViewEvent| {
+                    note("paused_layout");
                     if let ScannerViewEvent::PausedLayout { codes, .. } = event
                         && let Some(code) = codes.first()
                     {
@@ -170,6 +188,7 @@ fn ScanHarness() -> impl IntoElement {
                     }
                 })
                 .on_error(move |event: &ScannerViewEvent| {
+                    note("error");
                     if let ScannerViewEvent::Error { code, .. } = event {
                         last_error.set(format!("error:{code}"));
                     }
@@ -194,6 +213,8 @@ fn ScanHarness() -> impl IntoElement {
             view()
                 .absolute()
                 .bottom(px(0.0))
+                .child(text(move || if paused.get() { "holding" } else { "live" }))
+                .child(text(move || events.get()))
                 .child(text(move || ready_info.get()))
                 .child(text(move || last_scan.get()))
                 .child(text(move || last_paused.get()))
@@ -202,16 +223,218 @@ fn ScanHarness() -> impl IntoElement {
         )
 }
 
-#[test]
-fn scanner_view_decodes_zero_copy_frames_projects_scan_area_and_handles_pause_and_controls() {
-    let fake = fake_with_square_formats();
-    let mut app = Headless::start(EngineConfig {
-        viewport: Size::new(px(400.0), px(400.0)),
+fn harness(fake: &FakeCamera) -> Headless {
+    Headless::start(EngineConfig {
+        viewport: size((400.0, 400.0)),
         context: fake.engine_context(),
         ..EngineConfig::new(Root::of::<ScanHarness>())
     })
-    .unwrap();
+    .unwrap()
+}
 
+fn wait_for_capture(app: &mut Headless, fake: &FakeCamera, paused: bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let captures = fake.active_captures();
+        if matches!(&captures[..], [capture] if capture.paused == paused) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "expected paused={paused}, got {captures:?}"
+        );
+        app.wait(Duration::from_millis(10)).unwrap();
+    }
+}
+
+fn background(app: &mut Headless) {
+    app.set_environment("background", |env| env.lifecycle = Lifecycle::Background)
+        .unwrap();
+}
+
+fn foreground(app: &mut Headless) {
+    app.set_environment("active", |env| env.lifecycle = Lifecycle::Active)
+        .unwrap();
+}
+
+#[test]
+fn clearing_pause_in_background_resumes_capture_on_return() {
+    let fake = fake_with_square_formats();
+    let mut app = harness(&fake);
+    app.wait_for("text:events ready").unwrap();
+    app.press("Pause").unwrap();
+    app.wait_for("text:events ready paused").unwrap();
+    wait_for_capture(&mut app, &fake, true);
+    background(&mut app);
+    assert!(fake.active_captures().is_empty());
+    app.press("Resume").unwrap();
+    app.wait_for("text:live").unwrap();
+    foreground(&mut app);
+    app.wait_for("text:events ready paused ready").unwrap();
+    wait_for_capture(&mut app, &fake, false);
+}
+
+#[test]
+fn a_pause_that_finishes_after_resume_does_not_leave_the_camera_paused() {
+    let fake = fake_with_square_formats();
+    let mut app = harness(&fake);
+    app.wait_for("text:events ready").unwrap();
+    fake.set_defer_pause_changes(true);
+    app.press("Pause").unwrap();
+    app.wait_for("text:events ready paused").unwrap();
+    assert_eq!(fake.pending_pause_change_count(), 1);
+    app.press("Resume").unwrap();
+    app.wait_for("text:live").unwrap();
+    fake.set_defer_pause_changes(false);
+    assert!(fake.complete_next_pause_change(Ok(())));
+    wait_for_capture(&mut app, &fake, false);
+    assert_eq!(app.screen().matches("text:events ready paused"), Ok(true));
+}
+
+#[test]
+fn clearing_pause_during_a_system_interruption_resumes_the_camera() {
+    let fake = fake_with_square_formats();
+    let mut app = harness(&fake);
+    app.wait_for("text:events ready").unwrap();
+    app.press("Pause").unwrap();
+    app.wait_for("text:events ready paused").unwrap();
+    fake.inject_interruption(InterruptionReason::System);
+    app.press("Resume").unwrap();
+    app.wait_for("text:live").unwrap();
+    fake.end_interruption(InterruptionReason::System);
+    wait_for_capture(&mut app, &fake, false);
+    assert_eq!(app.screen().matches("text:events ready paused"), Ok(true));
+}
+
+#[test]
+fn a_background_restart_while_paused_reports_ready_only_on_resume() {
+    let fake = fake_with_square_formats();
+    let mut app = harness(&fake);
+    app.wait_for("text:events ready").unwrap();
+    app.press("Pause").unwrap();
+    app.wait_for("text:events ready paused").unwrap();
+    background(&mut app);
+    foreground(&mut app);
+    wait_for_capture(&mut app, &fake, true);
+    assert_eq!(app.screen().matches("text:events ready paused"), Ok(true));
+    app.press("Resume").unwrap();
+    app.wait_for("text:events ready paused ready").unwrap();
+    wait_for_capture(&mut app, &fake, false);
+}
+
+#[cfg(feature = "qr")]
+fn scan_qr(app: &mut Headless, fake: &FakeCamera) {
+    let pixels = qr_luma_frame(640, 640, 200, 200);
+    assert_eq!(
+        push_frame(fake, "fake-back", &pixels, 640, 640, KitRot::Upright),
+        1
+    );
+    app.wait_for("text:events ready scan").unwrap();
+}
+
+#[cfg(feature = "qr")]
+#[test]
+fn identical_qr_codes_are_reported_once_when_paused() {
+    let fake = fake_with_square_formats();
+    let mut app = harness(&fake);
+    app.wait_for("text:events ready").unwrap();
+    app.press("Whole").unwrap();
+    let mut frame = image::GrayImage::from_pixel(640, 640, image::Luma([255]));
+    let qr = qr_fixture();
+    image::imageops::replace(&mut frame, &qr, 5, 5);
+    image::imageops::replace(&mut frame, &qr, 360, 360);
+    assert_eq!(
+        push_frame(&fake, "fake-back", &frame, 640, 640, KitRot::Upright),
+        1
+    );
+    app.wait_for("text:events ready scan").unwrap();
+    app.press("Pause").unwrap();
+    app.wait_for("text:events ready scan paused").unwrap();
+    assert_eq!(app.screen().matches("text:paused:1"), Ok(true));
+}
+
+#[cfg(feature = "qr")]
+#[test]
+fn a_new_camera_cannot_hold_the_previous_cameras_frame() {
+    let fake = fake_with_square_formats();
+    let mut app = harness(&fake);
+    app.wait_for("text:events ready").unwrap();
+    scan_qr(&mut app, &fake);
+    app.press("Front").unwrap();
+    app.wait_for("text:ready:false:4").unwrap();
+    let blank = vec![255; 640 * 640];
+    assert_eq!(
+        push_frame(&fake, "fake-front", &blank, 640, 640, KitRot::Upright),
+        1
+    );
+    app.press("Pause").unwrap();
+    app.wait_for("text:events ready scan ready paused").unwrap();
+    assert_eq!(app.screen().matches("text:paused:0"), Ok(true));
+}
+
+#[cfg(feature = "qr")]
+#[test]
+fn stopping_then_pausing_keeps_the_last_frame_until_resume() {
+    let fake = fake_with_square_formats();
+    let mut app = harness(&fake);
+    app.wait_for("text:events ready").unwrap();
+    scan_qr(&mut app, &fake);
+    app.press("Stop").unwrap();
+    app.press("Pause").unwrap();
+    app.wait_for("text:paused:1").unwrap();
+    app.press("Start").unwrap();
+    wait_for_capture(&mut app, &fake, true);
+    assert_eq!(
+        app.screen().matches("text:events ready scan paused"),
+        Ok(true)
+    );
+    app.press("Resume").unwrap();
+    app.wait_for("text:events ready scan paused ready").unwrap();
+}
+
+#[cfg(feature = "qr")]
+#[test]
+fn returning_from_background_reports_ready_and_the_same_code_again() {
+    let fake = fake_with_square_formats();
+    let mut app = harness(&fake);
+    app.wait_for("text:events ready").unwrap();
+    scan_qr(&mut app, &fake);
+    background(&mut app);
+    assert!(fake.active_captures().is_empty());
+    foreground(&mut app);
+    app.wait_for("text:events ready scan ready").unwrap();
+    assert_eq!(fake.capture_start_count(), 2);
+    let pixels = qr_luma_frame(640, 640, 200, 200);
+    assert_eq!(
+        push_frame(&fake, "fake-back", &pixels, 640, 640, KitRot::Upright),
+        1
+    );
+    app.wait_for("text:events ready scan ready scan").unwrap();
+}
+
+#[test]
+fn a_start_failure_is_reported_once_and_a_later_failure_is_still_reported() {
+    let fake = fake_with_square_formats();
+    fake.set_start_error(Some(CameraError::new(CameraErrorKind::Busy, "in use")));
+    let mut app = harness(&fake);
+    app.wait_for("text:error:EBUSY").unwrap();
+    fake.set_start_error(None);
+    app.press("Stop").unwrap();
+    app.press("Start").unwrap();
+    app.wait_for("text:ready:true:8").unwrap();
+    assert_eq!(app.screen().matches("text:events error ready"), Ok(true));
+    fake.inject_session_error(
+        "fake-back",
+        CameraError::new(CameraErrorKind::Busy, "in use"),
+    );
+    app.wait_for("text:events error ready error").unwrap();
+}
+
+#[cfg(feature = "qr")]
+#[test]
+fn scanner_view_decodes_zero_copy_frames_projects_scan_area_and_handles_pause_and_controls() {
+    let fake = fake_with_square_formats();
+    let mut app = harness(&fake);
     app.wait_for("text:ready:true:8").unwrap();
 
     let outside_qr = qr_luma_frame(640, 640, 0, 0);
@@ -220,7 +443,7 @@ fn scanner_view_decodes_zero_copy_frames_projects_scan_area_and_handles_pause_an
         1
     );
     app.wait(Duration::from_millis(120)).unwrap();
-    assert_eq!(app.screen().matches("text:none"), Ok(true));
+    assert_eq!(app.screen().matches("text:events ready"), Ok(true));
 
     let centered_qr = qr_luma_frame(640, 640, 200, 200);
     assert_eq!(
@@ -250,7 +473,7 @@ fn scanner_view_decodes_zero_copy_frames_projects_scan_area_and_handles_pause_an
 
     app.set_viewport(Size::new(px(400.0), px(400.0))).unwrap();
     app.press("Resume").unwrap();
-    app.wait(Duration::from_millis(50)).unwrap();
+    wait_for_capture(&mut app, &fake, false);
     app.press("Front").unwrap();
     app.wait_for("text:ready:false:4").unwrap();
     assert_eq!(fake.active_captures()[0].device_id, "fake-front");
@@ -271,24 +494,11 @@ fn scanner_view_surfaces_auth_busy_missing_camera_and_background_lifecycle() {
         let _guard = fake.enter();
         assert_eq!(Scanner::access(), CameraAccess::Denied);
     }
-    let mut denied_app = Headless::start(EngineConfig {
-        viewport: Size::new(px(400.0), px(400.0)),
-        context: fake.engine_context(),
-        ..EngineConfig::new(Root::of::<ScanHarness>())
-    })
-    .unwrap();
+    let mut denied_app = harness(&fake);
     denied_app.wait_for("text:error:EACCES").unwrap();
     fake.set_authorization(Authorization::Granted);
-    denied_app
-        .set_environment("background", |env| {
-            env.lifecycle = Lifecycle::Background;
-        })
-        .unwrap();
-    denied_app
-        .set_environment("active", |env| {
-            env.lifecycle = Lifecycle::Active;
-        })
-        .unwrap();
+    background(&mut denied_app);
+    foreground(&mut denied_app);
     denied_app.wait_for("text:ready:true:8").unwrap();
     drop(denied_app);
 
@@ -298,12 +508,7 @@ fn scanner_view_surfaces_auth_busy_missing_camera_and_background_lifecycle() {
             .with_default(true)
             .with_formats(vec![CameraFormat::new(640, 640, 15.0, 30.0)]),
     ]);
-    let mut app = Headless::start(EngineConfig {
-        viewport: Size::new(px(400.0), px(400.0)),
-        context: fake2.engine_context(),
-        ..EngineConfig::new(Root::of::<ScanHarness>())
-    })
-    .unwrap();
+    let mut app = harness(&fake2);
     app.wait_for("text:ready:false:1").unwrap();
 
     app.press("Front").unwrap();
@@ -311,21 +516,11 @@ fn scanner_view_surfaces_auth_busy_missing_camera_and_background_lifecycle() {
         .unwrap();
 
     app.press("Back").unwrap();
-    app.wait(Duration::from_millis(50)).unwrap();
-    assert_eq!(fake2.active_captures().len(), 1);
-
-    app.set_environment("background", |env| {
-        env.lifecycle = Lifecycle::Background;
-    })
-    .unwrap();
-    app.wait(Duration::from_millis(50)).unwrap();
+    app.wait_for("text:events ready error ready").unwrap();
+    background(&mut app);
     assert!(fake2.active_captures().is_empty());
-
-    app.set_environment("active", |env| {
-        env.lifecycle = Lifecycle::Active;
-    })
-    .unwrap();
-    app.wait(Duration::from_millis(50)).unwrap();
+    foreground(&mut app);
+    app.wait_for("text:events ready error ready ready").unwrap();
     assert_eq!(fake2.active_captures().len(), 1);
 
     fake2.inject_session_error(
@@ -333,15 +528,10 @@ fn scanner_view_surfaces_auth_busy_missing_camera_and_background_lifecycle() {
         CameraError::new(CameraErrorKind::Busy, "camera held by another app"),
     );
     app.wait_for("text:error:EBUSY").unwrap();
-    app.set_environment("background", |env| {
-        env.lifecycle = Lifecycle::Background;
-    })
-    .unwrap();
-    app.set_environment("active", |env| {
-        env.lifecycle = Lifecycle::Active;
-    })
-    .unwrap();
-    app.wait(Duration::from_millis(50)).unwrap();
+    background(&mut app);
+    foreground(&mut app);
+    app.wait_for("text:events ready error ready ready error ready")
+        .unwrap();
     assert_eq!(fake2.active_captures().len(), 1);
 }
 

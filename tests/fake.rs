@@ -1,8 +1,8 @@
 use nsh_core::{element::Root, prelude::*};
 use nsh_engine::EngineConfig;
-use nsh_scanner::{
-    CameraAccess, CameraFacing, DetectedBarcode, Scanner, ScannerViewEvent, scan_area, scanner_view,
-};
+#[cfg(feature = "qr")]
+use nsh_scanner::{CameraAccess, Scanner};
+use nsh_scanner::{CameraFacing, DetectedBarcode, ScannerViewEvent, scan_area, scanner_view};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
 
@@ -137,6 +137,7 @@ fn log_is(app: &mut Headless, wanted: &str) {
     }
 }
 
+#[cfg(feature = "qr")]
 #[test]
 fn a_running_camera_tells_the_codes_it_reads_once() {
     let mut app = start();
@@ -189,6 +190,7 @@ fn a_running_camera_tells_the_codes_it_reads_once() {
     );
 }
 
+#[cfg(feature = "qr")]
 #[test]
 fn a_shown_code_holds_the_bytes_it_is_given() {
     let mut app = start();
@@ -218,6 +220,25 @@ fn a_shown_code_holds_the_bytes_it_is_given() {
     }
 }
 
+#[cfg(feature = "qr")]
+#[test]
+fn paused_and_repositioned_codes_keep_one_result_per_format_and_bytes() {
+    let mut app = start();
+    let codes = json!([[
+        { "rawValue": "x", "bytes": [255] },
+        { "rawValue": "x", "bytes": [255] },
+        { "rawValue": "x" },
+    ]]);
+    fake(&mut app, "show", codes.clone()).unwrap();
+    log_is(&mut app, "ready; scan x[ff]@200,400 x@200,400");
+    app.press("Pause").unwrap();
+    let paused = "ready; scan x[ff]@200,400 x@200,400; paused x[ff]@200,400 x@200,400";
+    log_is(&mut app, paused);
+    fake(&mut app, "layout", codes).unwrap();
+    log_is(&mut app, &format!("{paused}; moved x[ff]@0,0 x@0,0"));
+}
+
+#[cfg(feature = "qr")]
 #[test]
 fn a_pause_holds_what_the_camera_saw_last() {
     let mut app = start();
@@ -248,6 +269,7 @@ fn a_pause_holds_what_the_camera_saw_last() {
     assert!(refused.contains("no paused ScannerView"), "{refused}");
 }
 
+#[cfg(feature = "qr")]
 #[test]
 fn a_camera_fails_or_waits_for_the_user() {
     let mut app = start();
@@ -297,16 +319,29 @@ fn a_camera_fails_or_waits_for_the_user() {
     );
 }
 
+#[cfg(feature = "qr")]
 fn can_is(app: &mut Headless, wanted: &str) {
     if let Err(error) = app.wait_for(&format!("text:{wanted}")) {
         panic!("the app did not show {wanted:?}: {error}");
     }
 }
 
+#[cfg(not(feature = "qr"))]
+#[test]
+fn the_default_format_reads_nothing_when_qr_is_disabled() {
+    let mut app = start();
+    log_is(&mut app, "ready");
+    fake(&mut app, "show", json!([[{ "rawValue": "a" }]])).unwrap();
+    app.press("Pause").unwrap();
+    log_is(&mut app, "ready; paused ");
+    assert_eq!(view_field(&mut app, "paused"), json!(true));
+}
+
 fn view_field(app: &mut Headless, field: &str) -> Value {
     fake(app, "views", json!([])).unwrap()[0][field].clone()
 }
 
+#[cfg(feature = "qr")]
 #[test]
 fn the_torch_zoom_and_front_camera_work_as_the_device_lets_them() {
     let mut app = start();

@@ -86,6 +86,7 @@ at once; every state stays understandable without motion.
 | Torch on / off | Transition: the fill turns to `on-camera` and back, `fast`, soft; the glyph swaps (flashlight-off ↔ flashlight, `Icon`'s own) | Fill and glyph at once |
 | Zoom stop chosen | Transition: the one selection slides to the stop, `base`, in-out; the stop's text turns dark with it | At once |
 | Switch camera pressed | `IconButton` press; the camera restarts (no motion: the other camera's picture replaces this one) and the torch, zoom and switch follow what it has (`onReady`), coming and going at once | Same |
+| No back camera at startup | Try the front camera once before showing the viewfinder. Keep the camera switch hidden. | Same |
 | No front camera | The back camera comes back; the switch leaves at once; the failure toast | Toast at once |
 | Camera controls while the frame is held | Transition: fade out `base`, in, and back in `base`, out, when the camera goes live; not pressable or read while out | At once |
 | Scan frame after rotation | No motion: the frame (`ScanArea`) and its scrim follow the system's rotation in the same layout, by their `portrait`/`landscape` classes | Same |

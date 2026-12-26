@@ -8,7 +8,7 @@ use std::{
 use nsh_core::{JsonValue, fake::Fake, platform::Lifecycle, prelude::*};
 
 use crate::{
-    decode::DetectedBarcode,
+    decode::{DetectedBarcode, distinct_codes},
     facing::CameraFacing,
     format::BarcodeFormat,
     geometry::{Rect, Region},
@@ -58,6 +58,7 @@ impl Default for Camera {
 struct Device {
     torch: bool,
     max_zoom: f32,
+    back: bool,
     front: bool,
 }
 
@@ -66,6 +67,7 @@ impl Default for Device {
         Self {
             torch: true,
             max_zoom: 4.0,
+            back: true,
             front: true,
         }
     }
@@ -268,7 +270,7 @@ fn access_of(args: &[JsonValue]) -> Result<CameraAccess, String> {
 
 fn device_of(arg: Option<&JsonValue>) -> Result<Device, String> {
     let Some(json) = arg.filter(|json| json.is_object()) else {
-        return Err("the device must be an object: { torch?, maxZoom?, front? }".into());
+        return Err("the device must be an object: { torch?, maxZoom?, back?, front? }".into());
     };
     let mut device = Device::default();
     let flag = |name: &str, default: bool| match json.get(name) {
@@ -278,6 +280,7 @@ fn device_of(arg: Option<&JsonValue>) -> Result<Device, String> {
             .ok_or_else(|| format!("the device's {name} must be a boolean")),
     };
     device.torch = flag("torch", device.torch)?;
+    device.back = flag("back", device.back)?;
     device.front = flag("front", device.front)?;
     match json.get("maxZoom") {
         None | Some(JsonValue::Null) => {}
@@ -455,10 +458,6 @@ struct State {
     held: Vec<DetectedBarcode>,
 }
 
-fn key(code: &DetectedBarcode) -> (BarcodeFormat, Vec<u8>) {
-    (code.format, code.bytes.clone())
-}
-
 impl ViewCamera {
     fn emit(&self, event: ScannerViewEvent) {
         self.cx.emit(event);
@@ -510,11 +509,16 @@ impl ViewCamera {
             return;
         }
         let device = self.fake.device();
-        if self.state.with(|state| state.facing) == CameraFacing::Front && !device.front {
+        let facing = self.state.with(|state| state.facing);
+        let present = match facing {
+            CameraFacing::Back => device.back,
+            CameraFacing::Front => device.front,
+        };
+        if !present {
             self.report();
             self.emit(ScannerViewEvent::Error {
                 code: UNAVAILABLE.into(),
-                message: "this device has no front camera".into(),
+                message: format!("this device has no {} camera", facing.name()),
             });
             return;
         }
@@ -589,7 +593,7 @@ impl ViewCamera {
             let mut seen = HashSet::new();
             let fresh = codes
                 .iter()
-                .filter(|code| seen.insert(key(code)) && !state.seen.contains(&key(code)))
+                .filter(|code| seen.insert(code.key()) && !state.seen.contains(&code.key()))
                 .cloned()
                 .collect();
             state.seen = seen;
@@ -608,7 +612,7 @@ impl ViewCamera {
             }
             state.paused = paused;
             if paused {
-                state.held = state.frame.clone().unwrap_or_default();
+                state.held = distinct_codes(state.frame.clone().unwrap_or_default());
             } else {
                 state.held.clear();
                 state.seen.clear();
@@ -647,6 +651,7 @@ impl ViewCamera {
         match command {
             Command::Look => self.look(),
             Command::Layout(codes) => {
+                let codes = distinct_codes(codes);
                 let holds = self.state.with(|state| {
                     let holds = state.paused && !state.held.is_empty();
                     if holds {

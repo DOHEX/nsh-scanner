@@ -9,6 +9,8 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ### Added
 
+- The headless camera's `device` method accepts `back: false` to simulate a
+  device without a back camera.
 - Desktop camera scanning on macOS, Linux, and Windows via `nsh-camera-kit`.
 - Optional Code 39 Full ASCII decoding via `ScannerView.code39Extended` or Rust's
   `DecoderOptions::with_code39_extended(true)`. Standard Code 39 remains the default
@@ -21,6 +23,16 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ### Fixed
 
+- A camera switch clears the previous camera's frames for future pauses.
+  A stop still leaves the last frame available to pause.
+- Returning from the background sends `onReady` again and reports codes
+  anew. The camera follows the latest `paused` value after interruptions
+  and rapid pause and resume changes.
+- A failed start sends a single `onError`.
+- Paused results and their layout updates keep one detection per format and
+  byte sequence, including in headless tests.
+- The demo tries the front camera on devices without a back camera, cancels
+  pending results on a camera switch and distinguishes codes by their bytes.
 - `onPaused` now requires two scan lines to agree on a linear code, reducing
   false positives and misread UPC-A numbers ([#17](https://github.com/DOHEX/nsh-scanner/issues/17)).
 

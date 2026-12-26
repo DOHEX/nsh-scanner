@@ -1,6 +1,6 @@
 import type { BarcodeFormat, DetectedBarcode } from "nsh-scanner";
 import { expect, test } from "nsh/test";
-import { codeLabel, MARKER_SPACING, markerSpots } from "./scan";
+import { codeKey, codeLabel, MARKER_SPACING, markerSpots } from "./scan";
 
 const code = (rawValue: string, x: number, y: number, size = 60, format: BarcodeFormat = "qr_code"): DetectedBarcode => ({
   rawValue,
@@ -20,6 +20,14 @@ const closest = (spots: { x: number; y: number }[]) => {
   }
   return least;
 };
+
+test("code identity follows format and bytes even when the text is the same", () => {
+  const first = code("x", 0, 0);
+  const binary = { ...first, bytes: new Uint8Array([255]) };
+  expect(codeKey(first) === codeKey(binary)).toBe(false);
+  expect(codeKey(first) === codeKey(code("x", 0, 0, 60, "code_128"))).toBe(false);
+  expect(codeKey(first)).toBe(codeKey({ ...first, rawValue: "other" }));
+});
 
 test("codes apart are marked at their centers, in reading order", () => {
   const spots = markerSpots([code("lower", 40, 300), code("right", 220, 100), code("left", 40, 104)]);

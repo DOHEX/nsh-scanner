@@ -163,6 +163,43 @@ test("the torch, the zoom and the front camera are a press away", async () => {
   expect(await lens(app)).toMatchObject({ torch: false, zoom: 2, facing: "back" });
 });
 
+test("switching cameras cancels a pending result from the previous camera", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("label:Use front camera");
+  await show(app, [{ rawValue: "previous" }]);
+  await show(app, []);
+  await app.press("label:Use front camera");
+  await app.waitFor("label:Use back camera");
+  await app.wait(500);
+  expect(await held(app)).toBe(false);
+  await show(app, [{ rawValue: "current" }]);
+  await app.waitFor("text:current");
+  expect(app.shows("text:previous")).toBe(false);
+});
+
+test("a front-only device starts scanning without a camera switch", async () => {
+  const app = await open("./App.tsx", { modules: camera("notDetermined") });
+  await app.waitFor("Allow Camera");
+  await app.fake(CAMERA, "device", [{ back: false }]);
+  await app.press("Allow Camera");
+  await app.waitFor("Point at a QR code or barcode");
+  expect(await lens(app)).toMatchObject({ facing: "front", running: true });
+  expect(app.shows("label:Use back camera")).toBe(false);
+  expect(app.shows("label:Use front camera")).toBe(false);
+  await show(app, [{ rawValue: "front-only" }]);
+  await app.waitFor("Scanned code");
+  expect(app.shows("text:front-only")).toBe(true);
+});
+
+test("if neither direction works the demo stops trying", async () => {
+  const app = await open("./App.tsx", { modules: camera("notDetermined") });
+  await app.waitFor("Allow Camera");
+  await app.fake(CAMERA, "device", [{ back: false, front: false }]);
+  await app.press("Allow Camera");
+  await app.waitFor("No camera to scan with");
+  expect(await app.fake(CAMERA, "views")).toEqual([]);
+});
+
 test("a camera with no torch, zoom or front camera shows no buttons for them", async () => {
   const app = await open("./App.tsx");
   await app.waitFor("label:Use front camera");

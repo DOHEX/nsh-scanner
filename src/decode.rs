@@ -122,7 +122,19 @@ pub struct DetectedBarcode {
     pub points: Vec<Point>,
 }
 
+pub(crate) fn distinct_codes(mut codes: Vec<DetectedBarcode>) -> Vec<DetectedBarcode> {
+    if codes.len() > 1 {
+        let mut seen = HashSet::new();
+        codes.retain(|code| seen.insert(code.key()));
+    }
+    codes
+}
+
 impl DetectedBarcode {
+    pub(crate) fn key(&self) -> (BarcodeFormat, Vec<u8>) {
+        (self.format, self.bytes.clone())
+    }
+
     pub(crate) fn placed(mut self, place: impl Fn(Point) -> Point) -> Self {
         for point in &mut self.points {
             *point = place(*point);
@@ -215,7 +227,7 @@ enum LinearRead {
 ///     Ok(Decoder::new(options).decode(&image))
 /// }
 /// # let photo = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/generated/qr_code.png");
-/// # assert_eq!(codes_in(photo.as_ref()).unwrap().len(), 1);
+/// # assert_eq!(codes_in(photo.as_ref()).unwrap().len(), usize::from(cfg!(feature = "qr")));
 /// ```
 pub struct Decoder {
     linear: Option<MultiUseMultiFormatReader>,
