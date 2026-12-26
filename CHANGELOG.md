@@ -7,6 +7,8 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
 
 - The headless camera's `device` method accepts `back: false` to simulate a
