@@ -351,3 +351,43 @@ fn the_torch_zoom_and_front_camera_work_as_the_device_lets_them() {
     let refused = fake(&mut app, "device", json!([{ "maxZoom": 0.5 }])).unwrap_err();
     assert!(refused.contains("maxZoom"), "{refused}");
 }
+
+#[cfg(feature = "linear")]
+#[test]
+fn code_39_extended_views_take_already_decoded_values_from_the_fake() {
+    #[component]
+    fn Extended() -> impl IntoElement {
+        let value = signal(String::new());
+        view()
+            .size_full()
+            .child(
+                scanner_view()
+                    .size_full()
+                    .formats(vec![nsh_scanner::BarcodeFormat::Code39])
+                    .code39_extended(true)
+                    .on_scan(move |event: &ScannerViewEvent| {
+                        if let ScannerViewEvent::Scan { codes, .. } = event {
+                            value.set(codes[0].raw_value.clone());
+                        }
+                    }),
+            )
+            .child(text(move || value.get()).absolute())
+    }
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(px(400.0), px(800.0)),
+        ui_sets: vec![nsh_scanner::__nsh_native_module()],
+        ..EngineConfig::new(Root::of::<Extended>())
+    })
+    .unwrap();
+    fake(
+        &mut app,
+        "show",
+        json!([[{"format":"code_39","rawValue":"+A"}]]),
+    )
+    .unwrap();
+    log_is(&mut app, "+A");
+    assert_eq!(
+        fake(&mut app, "views", json!([])).unwrap()[0]["code39Extended"],
+        true
+    );
+}

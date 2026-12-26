@@ -1,4 +1,4 @@
-"""Makes the codes of `tests/decode.rs`'s `contents()` with libzint.
+"""Makes the content and Code 39 fixtures of `tests/decode.rs` with libzint.
 
 The other images here were made by `qrencode -s 6 -m 4` and
 `zint --scale=6` (`--scale=3` for PDF417), as `GENERATED` in
@@ -67,6 +67,10 @@ def main():
     make(out, "aztec_binary", Z.AZTEC, BINARY)
     make(out, "pdf417_binary", Z.PDF417, BINARY, scale=3)
     make(out, "code_128_gs1", Z.GS1_128, GS1, mode=M.GS1, scale=3)
+    for start in range(0, 128, 32):
+        make(out, f"code_39_ascii_{start}", Z.EXCODE39, bytes(range(start, start + 32)), scale=1)
+    make(out, "code_39_price", Z.CODE39, b"$10", scale=2)
+    make(out, "code_39_percent", Z.CODE39, b"50%", scale=2)
 
 
 if __name__ == "__main__":

@@ -88,6 +88,7 @@ struct Status {
     running: bool,
     paused: bool,
     formats: Vec<BarcodeFormat>,
+    code39_extended: bool,
     held: usize,
     torch: bool,
     zoom: f32,
@@ -218,7 +219,7 @@ impl Fake for FakeCamera {
                     .views
                     .iter()
                     .map(|link| {
-                        JsonValue::from_iter([
+                        let mut view = JsonValue::from_iter([
                             ("running", JsonValue::Bool(link.status.running)),
                             ("paused", JsonValue::Bool(link.status.paused)),
                             ("formats", wire::formats_json(&link.status.formats)),
@@ -226,7 +227,11 @@ impl Fake for FakeCamera {
                             ("zoom", wire::zoom_json(link.status.zoom)),
                             ("facing", wire::facing_json(link.status.facing)),
                             ("tapToFocus", JsonValue::Bool(link.status.tap_to_focus)),
-                        ])
+                        ]);
+                        if link.status.code39_extended {
+                            view["code39Extended"] = JsonValue::Bool(true);
+                        }
+                        view
                     })
                     .collect());
             }
@@ -343,6 +348,7 @@ pub(crate) fn view_camera(
         active,
         paused,
         formats,
+        code39_extended,
         torch,
         zoom,
         facing,
@@ -356,6 +362,7 @@ pub(crate) fn view_camera(
         id,
         cx,
         formats,
+        code39_extended,
         torch,
         zoom,
         tap_to_focus,
@@ -389,7 +396,13 @@ pub(crate) fn view_camera(
     {
         let camera = camera.clone();
         effect(move || {
-            let _ = (formats.get(), torch.get(), zoom.get(), tap_to_focus.get());
+            let _ = (
+                formats.get(),
+                code39_extended.get(),
+                torch.get(),
+                zoom.get(),
+                tap_to_focus.get(),
+            );
             camera.report();
         });
     }
@@ -421,6 +434,7 @@ struct ViewCamera {
     id: u64,
     cx: Scope<ScannerViewEvent>,
     formats: Prop<Vec<BarcodeFormat>>,
+    code39_extended: Prop<bool>,
     torch: Prop<bool>,
     zoom: Prop<f32>,
     tap_to_focus: Prop<bool>,
@@ -460,6 +474,7 @@ impl ViewCamera {
             running: state.running,
             paused: state.paused,
             formats,
+            code39_extended: self.code39_extended.get_untracked(),
             held: state.held.len(),
             torch: torch && state.running && state.facing == CameraFacing::Back && device.torch,
             zoom: if zoom.is_finite() {

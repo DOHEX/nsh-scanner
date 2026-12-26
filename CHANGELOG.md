@@ -10,6 +10,9 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 ### Added
 
 - Desktop camera scanning on macOS, Linux, and Windows via `nsh-camera-kit`.
+- Optional Code 39 Full ASCII decoding via `ScannerView.code39Extended` or Rust's
+  `DecoderOptions::with_code39_extended(true)`. Standard Code 39 remains the default
+  ([#18](https://github.com/DOHEX/nsh-scanner/issues/18)).
 
 ### Changed
 

@@ -577,3 +577,68 @@ fn try_decode_reads_as_decode_does() {
     let blank = LumaImage::new(&blank, 64, 64).unwrap();
     assert_eq!(decoder.try_decode(&blank), Ok(Vec::new()));
 }
+
+#[cfg(feature = "linear")]
+#[test]
+fn code_39_decodes_full_ascii_only_when_requested() {
+    for (name, literal) in [("1.png", "E+X+T+E+N+D+E+D /A%J/J/C"), ("2.png", "12+A+B")] {
+        let photo = photo("code39-2", name);
+        for effort in [Effort::Fast, Effort::Thorough] {
+            let options = DecoderOptions::default()
+                .with_formats([BarcodeFormat::Code39])
+                .with_effort(effort);
+            let plain = decode(&mut Decoder::new(options.clone()), &photo.pixels);
+            assert_eq!(texts(&plain), [literal]);
+            assert_eq!(plain[0].bytes, literal.as_bytes());
+            let mut extended = Decoder::new(options.with_code39_extended(true));
+            let codes = decode(&mut extended, &photo.pixels);
+            assert_eq!(texts(&codes), [photo.text.as_str()]);
+            assert_eq!(codes[0].bytes, photo.text.as_bytes());
+            assert_eq!(codes[0].format, BarcodeFormat::Code39);
+            assert_eq!(codes[0].points, plain[0].points);
+        }
+    }
+}
+
+#[cfg(feature = "linear")]
+#[test]
+fn code_39_full_ascii_reads_every_byte_including_nul_and_del() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
+    let mut decoder = Decoder::new(
+        DecoderOptions::default()
+            .with_formats([BarcodeFormat::Code39])
+            .with_code39_extended(true),
+    );
+    for start in [0, 32, 64, 96] {
+        let pixels = image::open(dir.join(format!("code_39_ascii_{start}.png")))
+            .unwrap()
+            .to_luma8();
+        let codes = decode(&mut decoder, &pixels);
+        assert_eq!(codes.len(), 1, "ASCII from {start}");
+        let expected: Vec<u8> = (start..start + 32).collect();
+        assert_eq!(codes[0].bytes, expected);
+        assert_eq!(codes[0].raw_value.as_bytes(), expected);
+    }
+}
+
+#[cfg(all(feature = "linear", feature = "qr"))]
+#[test]
+fn invalid_code_39_pairs_drop_only_the_linear_code_in_extended_mode() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
+    let qr = image::open(dir.join("qr_code.png")).unwrap().to_luma8();
+    for (name, literal) in [("price", "$10"), ("percent", "50%")] {
+        let code = image::open(dir.join(format!("code_39_{name}.png")))
+            .unwrap()
+            .to_luma8();
+        let frame = side_by_side(&code, &qr);
+        let options =
+            DecoderOptions::default().with_formats([BarcodeFormat::Code39, BarcodeFormat::QrCode]);
+        let plain = decode(&mut Decoder::new(options.clone()), &frame);
+        assert_eq!(texts(&plain), [literal, GENERATED[0].2]);
+        let extended = decode(
+            &mut Decoder::new(options.with_code39_extended(true)),
+            &frame,
+        );
+        assert_eq!(texts(&extended), [GENERATED[0].2]);
+    }
+}

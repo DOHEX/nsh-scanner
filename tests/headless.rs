@@ -440,6 +440,7 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         "export declare const ScannerView: ((props: ScannerViewProps) => JSX.Element);",
         "  active?: boolean;",
         "  formats?: (BarcodeFormat)[];",
+        "  code39Extended?: boolean;",
         "  accessibilityLabel?: string | null;",
         "  children?: JSX.Element;",
         "export declare const ScanArea: ((props: ScanAreaProps) => JSX.Element);",
@@ -483,7 +484,7 @@ mod paused {
     use super::*;
 
     #[component]
-    fn PauseOnQr() -> impl IntoElement {
+    fn LinearAndQr() -> impl IntoElement {
         let paused = signal(false);
         let result = signal(String::new());
         view()
@@ -495,10 +496,16 @@ mod paused {
                         BarcodeFormat::QrCode,
                         BarcodeFormat::Ean8,
                         BarcodeFormat::UpcA,
+                        BarcodeFormat::Code39,
                     ])
+                    .code39_extended(true)
                     .paused(move || paused.get())
                     .on_ready(move |_: &ScannerViewEvent| result.set("ready".to_owned()))
-                    .on_scan(move |_: &ScannerViewEvent| paused.set(true))
+                    .on_scan(move |event: &ScannerViewEvent| {
+                        if let ScannerViewEvent::Scan { codes, .. } = event {
+                            result.set(format!("scan:{}", codes[0].raw_value));
+                        }
+                    })
                     .on_paused(move |event: &ScannerViewEvent| {
                         if let ScannerViewEvent::Paused { codes, .. } = event {
                             let values: Vec<_> =
@@ -507,10 +514,15 @@ mod paused {
                         }
                     }),
             )
-            .child(view().absolute().child(text(move || result.get())))
+            .child(
+                view()
+                    .absolute()
+                    .child(button("Pause", move || paused.set(true)))
+                    .child(text(move || result.get())),
+            )
     }
 
-    fn check_held(mut frame: image::GrayImage, expected: &[&str]) {
+    fn scan_with_qr(mut frame: image::GrayImage) -> (Headless, FakeCamera, image::GrayImage) {
         let qr =
             image::imageops::resize(&qr_fixture(), 90, 90, image::imageops::FilterType::Nearest);
         image::imageops::replace(&mut frame, &qr, 0, 0);
@@ -519,7 +531,7 @@ mod paused {
         let mut app = Headless::start(EngineConfig {
             viewport: size((w as f32, h as f32)),
             context: fake.engine_context(),
-            ..EngineConfig::new(Root::of::<PauseOnQr>())
+            ..EngineConfig::new(Root::of::<LinearAndQr>())
         })
         .unwrap();
         app.wait_for("text:ready").unwrap();
@@ -527,8 +539,28 @@ mod paused {
             push_frame(&fake, "fake-back", &frame, w, h, KitRot::Upright),
             1
         );
+        app.wait_for(&format!("text:scan:{QR_URL}")).unwrap();
+        (app, fake, frame)
+    }
+
+    fn check_held(frame: image::GrayImage, expected: &[&str]) {
+        let (mut app, _fake, _) = scan_with_qr(frame);
+        app.press("Pause").unwrap();
         app.wait_for(&format!("text:held:{}", expected.join(",")))
             .unwrap();
+    }
+
+    #[test]
+    fn code_39_extended_reads_the_same_text_live_and_paused() {
+        let (mut app, fake, frame) = scan_with_qr(fixture("zxing/code39-2/2.png"));
+        let (w, h) = frame.dimensions();
+        assert_eq!(
+            push_frame(&fake, "fake-back", &frame, w, h, KitRot::Upright),
+            1
+        );
+        app.wait_for("text:scan:12ab").unwrap();
+        app.press("Pause").unwrap();
+        app.wait_for(&format!("text:held:12ab,{QR_URL}")).unwrap();
     }
 
     #[test]

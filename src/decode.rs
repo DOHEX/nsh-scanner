@@ -40,6 +40,9 @@ pub struct DecoderOptions {
     /// time on every image, and none finds nothing. A format whose Cargo
     /// feature is off ([`BarcodeFormat::is_enabled`]) finds nothing either.
     pub formats: Vec<BarcodeFormat>,
+    /// Interpret Code 39 as Full ASCII. Off by default, so `+A` stays
+    /// literal. When on, `+A` reads as `a` and invalid pairs reject the code.
+    pub code39_extended: bool,
     /// How hard to look; [`Effort::Fast`] by default.
     pub effort: Effort,
     /// The part of the upright image to read; the whole image by default.
@@ -51,6 +54,7 @@ impl Default for DecoderOptions {
     fn default() -> Self {
         Self {
             formats: vec![BarcodeFormat::QrCode],
+            code39_extended: false,
             effort: Effort::Fast,
             region: Region::WHOLE,
         }
@@ -61,6 +65,12 @@ impl DecoderOptions {
     /// These options, looking for `formats` instead.
     pub fn with_formats(mut self, formats: impl IntoIterator<Item = BarcodeFormat>) -> Self {
         self.formats = formats.into_iter().collect();
+        self
+    }
+
+    /// These options with Full ASCII interpretation of Code 39 enabled or disabled.
+    pub fn with_code39_extended(mut self, enabled: bool) -> Self {
+        self.code39_extended = enabled;
         self
     }
 
@@ -315,7 +325,7 @@ impl Decoder {
     ) -> Vec<DetectedBarcode> {
         let mut codes = Vec::new();
         if let Some(reader) = &mut self.linear {
-            codes.extend(linear.read(reader, pixels, window));
+            codes.extend(linear.read(reader, pixels, window, &self.options));
         }
         if let Some(reader) = &mut self.matrix {
             for _ in 0..MOST_MATRIX_CODES {
@@ -323,7 +333,7 @@ impl Decoder {
                     break;
                 };
                 let points = points_of(&result, window);
-                codes.extend(detected(&result, &points, window));
+                codes.extend(detected(&result, &points, window, &self.options));
                 if !blank(pixels, window, &points) {
                     break;
                 }
@@ -376,11 +386,12 @@ impl LinearRead {
         reader: &mut MultiUseMultiFormatReader,
         pixels: &[u8],
         window: Window,
+        options: &DecoderOptions,
     ) -> Option<DetectedBarcode> {
         let mut read = |pixels: &[u8]| {
             let result = reader.decode_with_state(&mut bitmap(pixels, window)).ok()?;
             let points = points_of(&result, window);
-            Some((detected(&result, &points, window)?, points))
+            Some((detected(&result, &points, window, options)?, points))
         };
         let (first, points) = read(pixels)?;
         if matches!(self, Self::FirstLine) {
@@ -581,7 +592,12 @@ fn asked<T: Default>(formats: &[BarcodeFormat], format: BarcodeFormat) -> Option
     formats.contains(&format).then(T::default)
 }
 
-fn detected(result: &RXingResult, points: &[Point], window: Window) -> Option<DetectedBarcode> {
+fn detected(
+    result: &RXingResult,
+    points: &[Point],
+    window: Window,
+    options: &DecoderOptions,
+) -> Option<DetectedBarcode> {
     let format = BarcodeFormat::from_rxing(result.getBarcodeFormat())?;
     let metadata = result.getRXingResultMetadata();
     let symbology = match metadata.get(&RXingResultMetadataType::SYMBOLOGY_IDENTIFIER) {
@@ -589,20 +605,21 @@ fn detected(result: &RXingResult, points: &[Point], window: Window) -> Option<De
         _ => "",
     };
     let text = result.getText();
-    let text = match symbology {
-        GS1_128 => text.strip_prefix(GS1_128).unwrap_or(text),
-        _ => text,
+    let raw_value = match format {
+        BarcodeFormat::Code39 if options.code39_extended => code39_full_ascii(text)?,
+        _ if symbology == GS1_128 => text.strip_prefix(GS1_128).unwrap_or(text).to_owned(),
+        _ => text.to_owned(),
     };
     let bytes = match format {
         BarcodeFormat::QrCode => result.getRawBytes().to_vec(),
-        _ => text_bytes(text, declares_eci(symbology)),
+        _ => text_bytes(&raw_value, declares_eci(symbology)),
     };
     let points: Vec<Point> = points
         .iter()
         .map(|point| window.to_image(point.x, point.y))
         .collect();
     Some(DetectedBarcode {
-        raw_value: text.to_owned(),
+        raw_value,
         bytes,
         format,
         gs1: is_gs1(symbology),
@@ -610,6 +627,33 @@ fn detected(result: &RXingResult, points: &[Point], window: Window) -> Option<De
         bounding_box: Rect::around(&points),
         points,
     })
+}
+
+fn code39_full_ascii(text: &str) -> Option<String> {
+    let mut decoded = String::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        let value = match byte {
+            b'+' | b'$' | b'%' | b'/' => match (byte, bytes.next()?) {
+                (b'+', c @ b'A'..=b'Z') => c.to_ascii_lowercase(),
+                (b'$', c @ b'A'..=b'Z') => c - b'A' + 1,
+                (b'%', c @ b'A'..=b'E') => c - b'A' + 27,
+                (b'%', c @ b'F'..=b'J') => c - b'F' + b';',
+                (b'%', c @ b'K'..=b'O') => c - b'K' + b'[',
+                (b'%', c @ b'P'..=b'T') => c - b'P' + b'{',
+                (b'%', b'U') => 0,
+                (b'%', b'V') => b'@',
+                (b'%', b'W') => b'`',
+                (b'%', b'X'..=b'Z') => 127,
+                (b'/', c @ b'A'..=b'O') => c - b'A' + b'!',
+                (b'/', b'Z') => b':',
+                _ => return None,
+            },
+            _ => byte,
+        };
+        decoded.push(char::from(value));
+    }
+    Some(decoded)
 }
 
 const GS1_128: &str = "]C1";

@@ -116,8 +116,8 @@ The other formats read within two codes of each other, or as in `Fast`.
   ([ADR 0024](../docs/adr/0024-confirm-linear-codes-in-a-held-frame.md)).
 - **Misread numbers**: thoroughly, rxing reads 3 UPC-A codes as other numbers whose check digit passes
   (`070097025088` as `070097026788`).
-- **Extended Code 39**: rxing reads Code 39's full-ASCII pairs as they stand (`12+A+B` for `12ab`); zxing-cpp
-  decodes them.
+- **Extended Code 39**: the benchmark uses standard Code 39, so `12+A+B` stays literal. zxing-cpp
+  decodes it as `12ab`. Apps can now opt into [Full ASCII](../README.md#code-39-full-ascii).
 - **Several codes in one image** (zxing-cpp's `multi-1`, 28 codes in 9 images): rxing reads 16 quickly, zxing-cpp
   22; nsh-scanner reads one linear code and four 2D codes in a frame at most (ADR 0003).
 - **QR codes, PDF417 and the linear codes** read about as well with either; rxing reads some of ZXing's PDF417 sets

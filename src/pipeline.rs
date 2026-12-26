@@ -21,6 +21,7 @@ const LATELY: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Config {
     pub(crate) formats: Vec<BarcodeFormat>,
+    pub(crate) code39_extended: bool,
     pub(crate) scan_area: Region,
 }
 
@@ -28,6 +29,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             formats: vec![BarcodeFormat::QrCode],
+            code39_extended: false,
             scan_area: Region::WHOLE,
         }
     }
@@ -374,14 +376,14 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report)) {
     let mut seen = Seen::default();
     let mut work = Vec::new();
     loop {
-        let (job, formats, version) = {
+        let (job, config, version) = {
             let mut state = shared.state();
             loop {
                 if state.stopped {
                     return;
                 }
                 if let Some(job) = state.pending.take() {
-                    break (job, state.config.formats.clone(), state.config_version);
+                    break (job, state.config.clone(), state.config_version);
                 }
                 state = shared.wake.wait(state).unwrap_or_else(|e| e.into_inner());
             }
@@ -392,7 +394,7 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report)) {
                 work.extend_from_slice(&frame.shot.pixels);
                 let codes = decoder.read(
                     (version, Effort::Fast),
-                    formats,
+                    config,
                     &mut work,
                     frame.shot.window,
                 );
@@ -435,7 +437,7 @@ fn decode_frames(shared: &Shared, tell: impl Fn(Report)) {
                 work.clear();
                 work.extend_from_slice(&shot.pixels);
                 let codes =
-                    decoder.read((version, Effort::Thorough), formats, &mut work, shot.window);
+                    decoder.read((version, Effort::Thorough), config, &mut work, shot.window);
                 let geometry = shot.geometry;
                 let read_as = Shown {
                     rotation: shot.rotation,
@@ -506,7 +508,7 @@ impl Reader {
     fn read(
         &mut self,
         made: (u64, Effort),
-        formats: Vec<BarcodeFormat>,
+        config: Config,
         pixels: &mut [u8],
         window: Window,
     ) -> Vec<DetectedBarcode> {
@@ -514,7 +516,8 @@ impl Reader {
             Some((made_with, decoder)) if *made_with == made => decoder,
             _ => {
                 let options = DecoderOptions {
-                    formats,
+                    formats: config.formats,
+                    code39_extended: config.code39_extended,
                     effort: made.1,
                     ..DecoderOptions::default()
                 };

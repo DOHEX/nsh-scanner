@@ -75,6 +75,11 @@ pub struct ScannerViewProps {
     /// PDF417 its `2d` feature; without it a format reads nothing.
     #[prop(default = vec![BarcodeFormat::QrCode])]
     pub formats: Prop<Vec<BarcodeFormat>>,
+    /// Interpret `code_39` as Full ASCII (default false). When enabled,
+    /// `+A` reads as `a` and invalid pairs reject only that code. Include
+    /// `code_39` in `formats` and enable the `linear` feature to read it.
+    #[prop(default = false)]
+    pub code39_extended: Prop<bool>,
     /// Whether the camera's light is on (default false), for codes in the
     /// dark. It lights while the camera runs, on a camera that has one:
     /// `onReady` tells whether it does (front cameras seldom do); without
@@ -382,6 +387,7 @@ fn kit_camera(
         active,
         paused,
         formats,
+        code39_extended,
         torch,
         zoom,
         facing,
@@ -506,6 +512,7 @@ fn kit_camera(
         effect(move || {
             pipeline.configure(Config {
                 formats: formats.get(),
+                code39_extended: code39_extended.get(),
                 scan_area: surface.region.get(),
             });
         });

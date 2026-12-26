@@ -155,6 +155,7 @@ on the sides where the element is narrower.
 | `active` | `true` | Whether the camera runs. It also stops while the app is in the background and restarts when it comes back. |
 | `paused` | `false` | Hold a frame and stop reading. See [Pausing](#pausing). |
 | `formats` | `["qr_code"]` | The formats to read. Each extra format costs time on every frame. Formats other than QR need their [feature](#formats). |
+| `code39Extended` | `false` | Read `code_39` as [Full ASCII](#code-39-full-ascii). Only applies when `formats` includes `"code_39"`. |
 | `torch` | `false` | Light the camera's torch while it runs. Does nothing on a camera without one; `onReady` tells. |
 | `zoom` | `1` | How far to zoom in: `2` shows the middle half. Kept between 1 and the `maxZoom` that `onReady` tells. |
 | `facing` | `"back"` | Which camera: `"back"` or `"front"`. Changing it restarts the camera. See [Camera controls](#camera-controls). |
@@ -286,6 +287,22 @@ The area is measured whenever it or the scanner's view is laid out. Its transfor
 | `access(): CameraAccess` | `"granted"`, `"notDetermined"`, `"denied"`, `"unavailable"` or `"undeclared"` (the app does not declare the camera's permission). Asks nothing. |
 | `requestAccess(): Promise<CameraAccess>` | Shows the system prompt when it still can. `ScannerView` asks by itself when it starts; ask earlier if you want to explain first why the app scans. |
 
+### Code 39 Full ASCII
+
+Enable the [`linear` feature](#formats) and include `"code_39"` in `formats`. Standard Code 39 preserves
+literal characters by default. If your labels use Full ASCII, enable the conversion explicitly.
+
+```tsx
+<ScannerView formats={["code_39", "qr_code"]} code39Extended={true} />
+```
+
+The same bars can mean `12+A+B` in standard Code 39 or `12ab` in Full ASCII. Both report `format: "code_39"`.
+With `code39Extended` enabled, `rawValue` contains the decoded text and `bytes` its ASCII bytes, including any
+control characters. If a pair is invalid or incomplete, as in `$10` or `50%`, the scanner skips that code
+without emitting `onError`. Other formats in the frame are unaffected.
+
+In Rust, use `DecoderOptions::default().with_formats([BarcodeFormat::Code39]).with_code39_extended(true)`.
+
 ### Pausing
 
 `paused` freezes the live preview via `nsh-camera-kit` and stops reading new frames. The scanner reads the newest
@@ -360,6 +377,9 @@ await app.waitFor("https://nsh.dev");
 | `answer` | `[access]` | What the user answers when asked (`"granted"` at first), by `requestAccess()` or by a view starting while `"notDetermined"`. |
 | `device` | `[{ torch?, maxZoom?, front? }]` | What the camera can do from its next start: whether the back camera has a torch (`true` at first), how far it zooms (`4`), whether there is a front camera (`true`). `onReady` tells the view's. |
 | `views` | `[]` | Each `ScannerView`, in creation order: `{ running, paused, formats, torch, zoom, facing, tapToFocus }`. `torch` is whether the light is on: asked for, running, on the back camera, which has one. `zoom` is as the camera uses it, within its `maxZoom`. |
+
+The fake's `show` and `layout` take already decoded values. For a Full ASCII label that reads `12ab`, supply
+`{ format: "code_39", rawValue: "12ab" }`. The `views` result includes `code39Extended: true` only when enabled.
 
 The fake behaves like a device: a pause holds what the camera saw last and reports its codes, every code in view is
 new after a pause or a start, and each start sends `onReady`. It keeps no time, so a code leaves view only when a
