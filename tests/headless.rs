@@ -25,10 +25,17 @@ fn size((width, height): (f32, f32)) -> Size<Points> {
     Size::new(px(width), px(height))
 }
 
+fn fixture(name: &str) -> image::GrayImage {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    image::open(dir.join(name)).unwrap().to_luma8()
+}
+
+fn qr_fixture() -> image::GrayImage {
+    fixture("generated/qr_code.png")
+}
+
 fn qr_luma_frame(width: u32, height: u32, offset_x: u32, offset_y: u32) -> Vec<u8> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/generated/qr_code.png");
-    let qr = image::open(path).unwrap().to_luma8();
+    let qr = qr_fixture();
     let mut canvas = vec![255u8; (width * height) as usize];
     for y in 0..qr.height() {
         for x in 0..qr.width() {
@@ -503,18 +510,9 @@ mod paused {
             .child(view().absolute().child(text(move || result.get())))
     }
 
-    fn check_held(photo: &str, vertical: bool, expected: &[&str]) {
-        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-        let mut frame = image::open(fixtures.join("zxing").join(photo))
-            .unwrap()
-            .to_luma8();
-        if vertical {
-            frame = image::imageops::rotate90(&frame);
-        }
-        let qr = image::open(fixtures.join("generated/qr_code.png"))
-            .unwrap()
-            .to_luma8();
-        let qr = image::imageops::resize(&qr, 90, 90, image::imageops::FilterType::Nearest);
+    fn check_held(mut frame: image::GrayImage, expected: &[&str]) {
+        let qr =
+            image::imageops::resize(&qr_fixture(), 90, 90, image::imageops::FilterType::Nearest);
         image::imageops::replace(&mut frame, &qr, 0, 0);
         let (w, h) = frame.dimensions();
         let fake = fake_with_square_formats();
@@ -535,13 +533,15 @@ mod paused {
 
     #[test]
     fn a_pause_keeps_the_qr_code_without_reporting_stripes_as_an_ean() {
-        check_held("falsepositives-2/10.png", false, &[QR_URL]);
+        check_held(fixture("zxing/falsepositives-2/10.png"), &[QR_URL]);
     }
 
     #[test]
     fn a_pause_recovers_the_upc_when_the_first_line_misreads_it() {
-        for vertical in [false, true] {
-            check_held("upca-1/4.png", vertical, &["070097025088", QR_URL]);
+        let horizontal = fixture("zxing/upca-1/4.png");
+        let vertical = image::imageops::rotate90(&horizontal);
+        for frame in [horizontal, vertical] {
+            check_held(frame, &["070097025088", QR_URL]);
         }
     }
 }
