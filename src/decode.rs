@@ -174,6 +174,11 @@ impl std::error::Error for DecodeError {}
 
 const MOST_MATRIX_CODES: usize = 4;
 
+enum LinearRead {
+    FirstLine,
+    Confirm,
+}
+
 /// Reads the codes in image after image, with the same options: a camera's
 /// frames, keeping its buffers from one to the next. In each image it
 /// reads one linear code and up to four 2D codes, one after another.
@@ -266,40 +271,51 @@ impl Decoder {
         };
         let mut pixels = std::mem::take(&mut self.pixels);
         window.copy(image, &mut pixels);
-        let codes = self.try_window(&mut pixels, window);
+        let codes = self.try_window(&mut pixels, window, LinearRead::FirstLine);
         self.pixels = pixels;
         codes
     }
 
-    pub(crate) fn decode_window(
+    pub(crate) fn decode_frame(
         &mut self,
         pixels: &mut [u8],
         window: Window,
     ) -> Vec<DetectedBarcode> {
-        self.try_window(pixels, window).unwrap_or_else(|error| {
-            log::error!("nsh-scanner: {error}; the decoder starts over");
-            Vec::new()
-        })
+        let linear = match self.options.effort {
+            Effort::Fast => LinearRead::FirstLine,
+            Effort::Thorough => LinearRead::Confirm,
+        };
+        self.try_window(pixels, window, linear)
+            .unwrap_or_else(|error| {
+                log::error!("nsh-scanner: {error}; the decoder starts over");
+                Vec::new()
+            })
     }
 
     fn try_window(
         &mut self,
         pixels: &mut [u8],
         window: Window,
+        linear: LinearRead,
     ) -> Result<Vec<DetectedBarcode>, DecodeError> {
-        panic::catch_unwind(AssertUnwindSafe(|| self.read_window(pixels, window))).map_err(|_| {
+        panic::catch_unwind(AssertUnwindSafe(|| {
+            self.read_window(pixels, window, linear)
+        }))
+        .map_err(|_| {
             (self.linear, self.matrix) = readers(&self.options);
             DecodeError::ReaderPanicked
         })
     }
 
-    fn read_window(&mut self, pixels: &mut [u8], window: Window) -> Vec<DetectedBarcode> {
+    fn read_window(
+        &mut self,
+        pixels: &mut [u8],
+        window: Window,
+        linear: LinearRead,
+    ) -> Vec<DetectedBarcode> {
         let mut codes = Vec::new();
-        if let Some(reader) = &mut self.linear
-            && let Some(result) = read(reader, pixels, window)
-        {
-            let points = points_of(&result, window);
-            codes.extend(detected(&result, &points, window));
+        if let Some(reader) = &mut self.linear {
+            codes.extend(linear.read(reader, pixels, window));
         }
         if let Some(reader) = &mut self.matrix {
             for _ in 0..MOST_MATRIX_CODES {
@@ -354,12 +370,49 @@ fn bitmap(pixels: &[u8], window: Window) -> BinaryBitmap<HybridBinarizer<Luma8So
     BinaryBitmap::new(HybridBinarizer::new(source))
 }
 
-fn read(
-    reader: &mut MultiUseMultiFormatReader,
-    pixels: &[u8],
-    window: Window,
-) -> Option<RXingResult> {
-    reader.decode_with_state(&mut bitmap(pixels, window)).ok()
+impl LinearRead {
+    fn read(
+        self,
+        reader: &mut MultiUseMultiFormatReader,
+        pixels: &[u8],
+        window: Window,
+    ) -> Option<DetectedBarcode> {
+        let mut read = |pixels: &[u8]| {
+            let result = reader.decode_with_state(&mut bitmap(pixels, window)).ok()?;
+            let points = points_of(&result, window);
+            Some((detected(&result, &points, window)?, points))
+        };
+        let (first, points) = read(pixels)?;
+        if matches!(self, Self::FirstLine) {
+            return Some(first);
+        }
+        let mut remaining = pixels.to_vec();
+        blank_line(&mut remaining, window, &points)?;
+        let (second, points) = read(&remaining)?;
+        let same =
+            |a: &DetectedBarcode, b: &DetectedBarcode| a.format == b.format && a.bytes == b.bytes;
+        if same(&first, &second) {
+            return Some(first);
+        }
+        blank_line(&mut remaining, window, &points)?;
+        let (third, _) = read(&remaining)?;
+        [first, second].into_iter().find(|code| same(code, &third))
+    }
+}
+
+fn blank_line(pixels: &mut [u8], window: Window, points: &[Point]) -> Option<()> {
+    let [a, b, ..] = points else { return None };
+    let width = window.width as usize;
+    if a.y == b.y {
+        pixels.chunks_exact_mut(width).nth(a.y as usize)?.fill(255);
+    } else if a.x == b.x {
+        for row in pixels.chunks_exact_mut(width) {
+            *row.get_mut(a.x as usize)? = 255;
+        }
+    } else {
+        return None;
+    }
+    Some(())
 }
 
 struct MatrixReader {

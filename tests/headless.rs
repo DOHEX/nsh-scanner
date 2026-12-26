@@ -17,6 +17,8 @@ use nsh_scanner::{
 };
 use nsh_testing::Headless;
 
+const QR_URL: &str =
+    "https://github.com/DOHEX/nsh-scanner/blob/main/README.md#scannerview-points-order";
 const PORTRAIT: (f32, f32) = (400.0, 800.0);
 
 fn size((width, height): (f32, f32)) -> Size<Points> {
@@ -49,7 +51,7 @@ fn yuv420_chroma(width: u32, height: u32) -> (Vec<u8>, Vec<u8>) {
     )
 }
 
-fn push_qr_frame(
+fn push_frame(
     fake: &FakeCamera,
     device_id: &str,
     y: &[u8],
@@ -207,7 +209,7 @@ fn scanner_view_decodes_zero_copy_frames_projects_scan_area_and_handles_pause_an
 
     let outside_qr = qr_luma_frame(640, 640, 0, 0);
     assert_eq!(
-        push_qr_frame(&fake, "fake-back", &outside_qr, 640, 640, KitRot::Upright),
+        push_frame(&fake, "fake-back", &outside_qr, 640, 640, KitRot::Upright),
         1
     );
     app.wait(Duration::from_millis(120)).unwrap();
@@ -215,12 +217,10 @@ fn scanner_view_decodes_zero_copy_frames_projects_scan_area_and_handles_pause_an
 
     let centered_qr = qr_luma_frame(640, 640, 200, 200);
     assert_eq!(
-        push_qr_frame(&fake, "fake-back", &centered_qr, 640, 640, KitRot::Upright),
+        push_frame(&fake, "fake-back", &centered_qr, 640, 640, KitRot::Upright),
         1
     );
-    let expected_url =
-        "https://github.com/DOHEX/nsh-scanner/blob/main/README.md#scannerview-points-order";
-    app.wait_for(&format!("text:scan:{expected_url}@210,210"))
+    app.wait_for(&format!("text:scan:{QR_URL}@210,210"))
         .unwrap();
 
     app.press("TorchOn").unwrap();
@@ -234,7 +234,7 @@ fn scanner_view_decodes_zero_copy_frames_projects_scan_area_and_handles_pause_an
     app.press("Pause").unwrap();
     app.wait_for("text:paused:1").unwrap();
     assert_eq!(
-        push_qr_frame(&fake, "fake-back", &centered_qr, 640, 640, KitRot::Upright),
+        push_frame(&fake, "fake-back", &centered_qr, 640, 640, KitRot::Upright),
         0
     );
 
@@ -249,10 +249,10 @@ fn scanner_view_decodes_zero_copy_frames_projects_scan_area_and_handles_pause_an
     assert_eq!(fake.active_captures()[0].device_id, "fake-front");
     let off_center = qr_luma_frame(640, 640, 120, 200);
     assert_eq!(
-        push_qr_frame(&fake, "fake-front", &off_center, 640, 640, KitRot::Upright),
+        push_frame(&fake, "fake-front", &off_center, 640, 640, KitRot::Upright),
         1
     );
-    app.wait_for(&format!("text:scan:{expected_url}@240,210"))
+    app.wait_for(&format!("text:scan:{QR_URL}@240,210"))
         .unwrap();
 }
 
@@ -469,4 +469,79 @@ fn tsx_gets_the_scanner_with_its_props_and_types() {
         assert!(declared.contains(wanted), "no {wanted} in\n{declared}");
     }
     assert!(!declared.contains("scanArea?:"), "{declared}");
+}
+
+#[cfg(all(feature = "linear", feature = "qr"))]
+mod paused {
+    use super::*;
+
+    #[component]
+    fn PauseOnQr() -> impl IntoElement {
+        let paused = signal(false);
+        let result = signal(String::new());
+        view()
+            .size_full()
+            .child(
+                scanner_view()
+                    .size_full()
+                    .formats(vec![
+                        BarcodeFormat::QrCode,
+                        BarcodeFormat::Ean8,
+                        BarcodeFormat::UpcA,
+                    ])
+                    .paused(move || paused.get())
+                    .on_ready(move |_: &ScannerViewEvent| result.set("ready".to_owned()))
+                    .on_scan(move |_: &ScannerViewEvent| paused.set(true))
+                    .on_paused(move |event: &ScannerViewEvent| {
+                        if let ScannerViewEvent::Paused { codes, .. } = event {
+                            let values: Vec<_> =
+                                codes.iter().map(|code| code.raw_value.as_str()).collect();
+                            result.set(format!("held:{}", values.join(",")));
+                        }
+                    }),
+            )
+            .child(view().absolute().child(text(move || result.get())))
+    }
+
+    fn check_held(photo: &str, vertical: bool, expected: &[&str]) {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let mut frame = image::open(fixtures.join("zxing").join(photo))
+            .unwrap()
+            .to_luma8();
+        if vertical {
+            frame = image::imageops::rotate90(&frame);
+        }
+        let qr = image::open(fixtures.join("generated/qr_code.png"))
+            .unwrap()
+            .to_luma8();
+        let qr = image::imageops::resize(&qr, 90, 90, image::imageops::FilterType::Nearest);
+        image::imageops::replace(&mut frame, &qr, 0, 0);
+        let (w, h) = frame.dimensions();
+        let fake = fake_with_square_formats();
+        let mut app = Headless::start(EngineConfig {
+            viewport: size((w as f32, h as f32)),
+            context: fake.engine_context(),
+            ..EngineConfig::new(Root::of::<PauseOnQr>())
+        })
+        .unwrap();
+        app.wait_for("text:ready").unwrap();
+        assert_eq!(
+            push_frame(&fake, "fake-back", &frame, w, h, KitRot::Upright),
+            1
+        );
+        app.wait_for(&format!("text:held:{}", expected.join(",")))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_pause_keeps_the_qr_code_without_reporting_stripes_as_an_ean() {
+        check_held("falsepositives-2/10.png", false, &[QR_URL]);
+    }
+
+    #[test]
+    fn a_pause_recovers_the_upc_when_the_first_line_misreads_it() {
+        for vertical in [false, true] {
+            check_held("upca-1/4.png", vertical, &["070097025088", QR_URL]);
+        }
+    }
 }

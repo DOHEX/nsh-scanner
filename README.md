@@ -166,7 +166,7 @@ on the sides where the element is narrower.
 |---|---|---|
 | `onReady` | `{ torch, maxZoom }` | The preview shows its first frame, once per camera start. The view shows no picture before this, so bring in your overlay here. `torch` is whether this camera has a torch, `maxZoom` how far it zooms (1: not at all). |
 | `onScan` | `{ codes }` | New codes came into view. |
-| `onPaused` | `{ codes }` | The view now holds a frame. `codes` are all the codes in it (maybe none). Once per pause. |
+| `onPaused` | `{ codes }` | Once per pause, the codes read in the held frame (possibly none). [Pausing](#pausing) explains how linear codes are confirmed. |
 | `onPausedLayout` | `{ codes }` | While paused, the view rotated or resized: the same codes at their new places. Not sent if `onPaused` had none. |
 | `onError` | `{ code, message }` | The camera did not start, or stopped. Branch on `code`; `message` is for people and may change. |
 
@@ -288,7 +288,13 @@ The area is measured whenever it or the scanner's view is laid out. Its transfor
 
 ### Pausing
 
-`paused` freezes the live preview via `nsh-camera-kit` and stops reading new frames. On pause, the scanner re-reads the newest cropped luma frame thoroughly (preferring the last frame codes were read in if within half a second) and reports every code in `onPaused`. The camera stays open, so scanning resumes at once, and every code in view counts as new again.
+`paused` freezes the live preview via `nsh-camera-kit` and stops reading new frames. The scanner reads the newest
+cropped frame thoroughly, preferring the last frame it found codes in if that was within half a second. The camera
+stays open, so scanning resumes at once and every code in view counts as new again.
+
+`onPaused` includes a linear code only when two different scan lines in that frame agree on its format and bytes.
+If the first two disagree, the scanner tries a third. This reduces false positives, but a damaged code readable
+on only one line may be missing. A single read still suffices for a 2D code.
 
 `paused` controls what the view shows; `active` controls whether the camera runs. Set them independently, in either
 order:
@@ -308,8 +314,8 @@ These are the current limits, not promises; later releases may read more.
   Data Matrix, PDF417).
 - A code with the same format and bytes in view twice is reported once.
 - A code counts as new again after one second out of view.
-- A linear code is reported once two frames in a row read it, a 2D code at once: stripes that are no code (wood
-  grain, fabric) now and then read as a short linear one for a frame.
+- `onScan` reports a linear code once two frames in a row read it, a 2D code at once. Stripes such as wood grain
+  or fabric can look like a short linear code in one frame.
 - Frames are analyzed at up to 1280 pixels on their longer side.
 - `bytes` come from what rxing tells. They are exact for QR codes, and for the other formats without a declared
   character set. An Aztec or PDF417 code that declares one (rxing does not tell that it does) has, for UTF-8 text of

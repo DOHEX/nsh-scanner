@@ -16,6 +16,11 @@ change of the minor version (`0.1` → `0.2`) may break, a patch release does no
 - Replaced the crate's built-in Android (`android/`, `src/android.rs`) and iOS (`src/ios.rs`) camera backends with `nsh-camera-kit` (`Camera`, `CameraSession`, `CameraView`, `ViewfinderGeometry`, and zero-copy borrowed `Frame` luma planes). See `docs/adr/0023-camera-capture-via-nsh-camera-kit.md`.
 - `paused` now freezes the native `CameraView` preview surface directly via `CameraSession::pause()` instead of copying full-frame color buffers and converting YUV to RGBA on every frame.
 
+### Fixed
+
+- `onPaused` now requires two scan lines to agree on a linear code, reducing
+  false positives and misread UPC-A numbers ([#17](https://github.com/DOHEX/nsh-scanner/issues/17)).
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

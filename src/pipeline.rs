@@ -521,7 +521,7 @@ impl Reader {
                 &mut self.0.insert((made, Decoder::new(options))).1
             }
         };
-        decoder.decode_window(pixels, window)
+        decoder.decode_frame(pixels, window)
     }
 }
 

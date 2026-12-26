@@ -7,6 +7,8 @@ https://github.com/zxing/zxing at commit
   core/src/test/resources/blackbox/qrcode-5   -> qrcode-5
   core/src/test/resources/blackbox/ean13-3    -> ean13-3
   core/src/test/resources/blackbox/code128-1  -> code128-1
+  core/src/test/resources/blackbox/falsepositives-2/10.png -> falsepositives-2/10.png
+  core/src/test/resources/blackbox/upca-1/4.png -> upca-1/4.png
 
 Copyright ZXing authors. Licensed under the Apache License, Version 2.0:
 http://www.apache.org/licenses/LICENSE-2.0

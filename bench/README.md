@@ -26,9 +26,10 @@ to stderr, each image of that format where a reader missed a code or read one it
   read when a code the reader read has its format and its text (or its bytes, for `TextHex`); a code read that matches
   none is *wrong*: misread, or a code the image does not hold.
 - The images are read upright, as a camera's frames are, for their set's format only (`multi-*` and the sets without a
-  code for every format). `Fast` is how nsh-scanner reads live frames, zxing-cpp without `tryHarder`, `tryRotate` and
-  `tryInvert`; `Thorough` how it reads a held frame, zxing-cpp with all three. zxing-cpp's other options are its
-  defaults (`tryDownscale` on).
+  code for every format). `Fast` and `Thorough` measure the standalone `Decoder`. The view additionally confirms
+  linear codes across two live frames or two scan lines in a held frame (ADRs 0012 and 0024). For zxing-cpp,
+  `Fast` disables `tryHarder`, `tryRotate` and `tryInvert`, and `Thorough` enables all three. Other options keep
+  their defaults (`tryDownscale` on).
 - The decoders write a few texts apart, which are not counted as wrong: a UPC-A code's 12 digits or 13 (a 0 first), a
   UPC-E code's 8 digits or the UPC-A or EAN-13 they stand for, a Codabar code with its start and stop characters or
   without.
@@ -80,7 +81,7 @@ nsh-scanner at `337df07` (rxing 0.9.4), zxing-cpp crate 0.5.6 (zxing-cpp 3.2.2, 
 | upc_e | 84 | 57 (68%) | 1 | 55 (65%) | 0 |
 | **all formats** | 1428 | 1055 (74%) | 9 | 1123 (79%) | 3 |
 
-### Thorough (a held frame)
+### Thorough (single image)
 
 | format | codes | rxing read | rxing wrong | zxing-cpp read | zxing-cpp wrong |
 |---|---:|---:|---:|---:|---:|
@@ -110,8 +111,9 @@ The other formats read within two codes of each other, or as in `Fast`.
   the two read the same.
 - **Codes where there are none**: in the 93 images without a code, read for every format, rxing reads 2 codes
   quickly and 18 thoroughly, all short linear ones (UPC-E, EAN-8, an EAN-13, a Code 39); zxing-cpp none, as it
-  takes a linear code only when two lines across it read it (`minLineCount`). Live frames are guarded by ADR 0012's two
-  frames in a row; a held frame is read once, thoroughly, and is not.
+  takes a linear code only when two lines across it read it (`minLineCount`). The view now requires agreement
+  across two frames for `onScan` and across two lines for `onPaused`
+  ([ADR 0024](../docs/adr/0024-confirm-linear-codes-in-a-held-frame.md)).
 - **Misread numbers**: thoroughly, rxing reads 3 UPC-A codes as other numbers whose check digit passes
   (`070097025088` as `070097026788`).
 - **Extended Code 39**: rxing reads Code 39's full-ASCII pairs as they stand (`12+A+B` for `12ab`); zxing-cpp

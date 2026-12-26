@@ -205,10 +205,10 @@ pub enum ScannerViewEvent {
         /// How far it zooms in (`zoom`'s most), 1 when it does not.
         max_zoom: f32,
     },
-    /// The view holds a frame (`paused`): all the codes in it, none
-    /// perhaps, placed where the held frame shows them; none when the view
-    /// had no frame to hold. Told once for each pause, whether the camera
-    /// stops or runs meanwhile.
+    /// Once per pause, the codes read in the held frame, placed in the
+    /// view. A linear code needs two different scan lines to agree on its
+    /// format and bytes. A 2D code needs one read. The list is empty if
+    /// no codes qualify or the view had no frame to hold.
     #[non_exhaustive]
     Paused {
         /// The codes, each with its text, format and place in the view.
