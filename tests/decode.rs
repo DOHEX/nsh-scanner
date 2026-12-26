@@ -275,12 +275,17 @@ fn a_frame_with_two_qr_codes_reads_both() {
     );
 }
 
+fn generated_image(name: &str) -> GrayImage {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
+    image::open(dir.join(format!("{name}.png")))
+        .unwrap()
+        .to_luma8()
+}
+
+const QR_URL: &str =
+    "https://github.com/DOHEX/nsh-scanner/blob/main/README.md#scannerview-points-order";
 const GENERATED: [(BarcodeFormat, &str, &str); 4] = [
-    (
-        BarcodeFormat::QrCode,
-        "qr_code",
-        "https://github.com/DOHEX/nsh-scanner/blob/main/README.md#scannerview-points-order",
-    ),
+    (BarcodeFormat::QrCode, "qr_code", QR_URL),
     (
         BarcodeFormat::DataMatrix,
         "data_matrix",
@@ -317,14 +322,11 @@ fn dark_corners(image: &GrayImage) -> [Point; 4] {
 
 #[test]
 fn a_2d_codes_points_are_its_corners_clockwise_from_the_top_left() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
     for (format, name, text) in GENERATED {
         if !format.is_enabled() {
             continue;
         }
-        let code = image::open(dir.join(format!("{name}.png")))
-            .unwrap()
-            .to_luma8();
+        let code = generated_image(name);
         let plain = off_center(&code);
         let mirrored = imageops::flip_horizontal(&plain);
         let sides = if format == BarcodeFormat::Pdf417 {
@@ -463,25 +465,17 @@ fn contents() -> Vec<Content> {
             gs1: true,
             ..content("code_128_gs1", BarcodeFormat::Code128, GS1, GS1.as_bytes())
         },
-        content(
-            "qr_code",
-            BarcodeFormat::QrCode,
-            GENERATED[0].2,
-            GENERATED[0].2.as_bytes(),
-        ),
+        content("qr_code", BarcodeFormat::QrCode, QR_URL, QR_URL.as_bytes()),
     ]
 }
 
 #[test]
 fn a_code_reads_as_the_bytes_it_holds() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
     for wanted in contents() {
         if !wanted.format.is_enabled() {
             continue;
         }
-        let code = image::open(dir.join(format!("{}.png", wanted.name)))
-            .unwrap()
-            .to_luma8();
+        let code = generated_image(wanted.name);
         for effort in [Effort::Fast, Effort::Thorough] {
             let case = format!("{} {effort:?}", wanted.name);
             let codes = decode(
@@ -603,16 +597,13 @@ fn code_39_decodes_full_ascii_only_when_requested() {
 #[cfg(feature = "linear")]
 #[test]
 fn code_39_full_ascii_reads_every_byte_including_nul_and_del() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
     let mut decoder = Decoder::new(
         DecoderOptions::default()
             .with_formats([BarcodeFormat::Code39])
             .with_code39_extended(true),
     );
     for start in [0, 32, 64, 96] {
-        let pixels = image::open(dir.join(format!("code_39_ascii_{start}.png")))
-            .unwrap()
-            .to_luma8();
+        let pixels = generated_image(&format!("code_39_ascii_{start}"));
         let codes = decode(&mut decoder, &pixels);
         assert_eq!(codes.len(), 1, "ASCII from {start}");
         let expected: Vec<u8> = (start..start + 32).collect();
@@ -624,21 +615,18 @@ fn code_39_full_ascii_reads_every_byte_including_nul_and_del() {
 #[cfg(all(feature = "linear", feature = "qr"))]
 #[test]
 fn invalid_code_39_pairs_drop_only_the_linear_code_in_extended_mode() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/generated");
-    let qr = image::open(dir.join("qr_code.png")).unwrap().to_luma8();
+    let qr = generated_image("qr_code");
     for (name, literal) in [("price", "$10"), ("percent", "50%")] {
-        let code = image::open(dir.join(format!("code_39_{name}.png")))
-            .unwrap()
-            .to_luma8();
+        let code = generated_image(&format!("code_39_{name}"));
         let frame = side_by_side(&code, &qr);
         let options =
             DecoderOptions::default().with_formats([BarcodeFormat::Code39, BarcodeFormat::QrCode]);
         let plain = decode(&mut Decoder::new(options.clone()), &frame);
-        assert_eq!(texts(&plain), [literal, GENERATED[0].2]);
+        assert_eq!(texts(&plain), [literal, QR_URL]);
         let extended = decode(
             &mut Decoder::new(options.with_code39_extended(true)),
             &frame,
         );
-        assert_eq!(texts(&extended), [GENERATED[0].2]);
+        assert_eq!(texts(&extended), [QR_URL]);
     }
 }

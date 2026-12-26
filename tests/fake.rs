@@ -114,10 +114,14 @@ fn Screen() -> impl IntoElement {
 }
 
 fn start() -> Headless {
+    start_with(Root::of::<Screen>())
+}
+
+fn start_with(root: Root) -> Headless {
     let config = EngineConfig {
         viewport: Size::new(px(400.0), px(800.0)),
         ui_sets: vec![nsh_scanner::__nsh_native_module()],
-        ..EngineConfig::new(Root::of::<Screen>())
+        ..EngineConfig::new(root)
     };
     Headless::start(config).unwrap()
 }
@@ -373,12 +377,7 @@ fn code_39_extended_views_take_already_decoded_values_from_the_fake() {
             )
             .child(text(move || value.get()).absolute())
     }
-    let mut app = Headless::start(EngineConfig {
-        viewport: Size::new(px(400.0), px(800.0)),
-        ui_sets: vec![nsh_scanner::__nsh_native_module()],
-        ..EngineConfig::new(Root::of::<Extended>())
-    })
-    .unwrap();
+    let mut app = start_with(Root::of::<Extended>());
     fake(
         &mut app,
         "show",
@@ -386,8 +385,5 @@ fn code_39_extended_views_take_already_decoded_values_from_the_fake() {
     )
     .unwrap();
     log_is(&mut app, "+A");
-    assert_eq!(
-        fake(&mut app, "views", json!([])).unwrap()[0]["code39Extended"],
-        true
-    );
+    assert_eq!(view_field(&mut app, "code39Extended"), json!(true));
 }
